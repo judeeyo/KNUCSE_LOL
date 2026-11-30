@@ -377,6 +377,9 @@ class CollectorTest(unittest.TestCase):
         self.assertEqual(last["gameId"], 93)
         self.assertEqual(last["objectives"]["blue"]["towers"], 9)
         self.assertEqual(last["players"][0]["items"][0], 3089)
+        self.assertEqual(last["players"][0]["puuid"], "p-0")
+        self.assertEqual(last["players"][0]["tagLine"], "KR1")
+        self.assertEqual(last["players"][0]["riotGameName"], "n0")
 
     def test_embedded_token_is_used_when_nothing_is_configured(self):
         self.assertEqual(collector.get_upload_token(), "")
@@ -475,13 +478,22 @@ class RatingExtensionTests(unittest.TestCase):
         from unittest.mock import patch
         match = {"players": [{"puuid": "p"}, {"puuid": "unknown"}]}
         game = {"participantIdentities": [{"participantId": 1, "player": {"puuid": "p"}}]}
-        timeline = {"frames": [{"timestamp": 600000, "participantFrames": {"1": {
+        timeline = {"frames": [{"timestamp": 600350, "participantFrames": {"1": {
             "totalGold": 4000, "xp": 5000, "minionsKilled": 80, "jungleMinionsKilled": 2}}}]}
         with patch.object(collector, "lcu_request", return_value=timeline):
             collector.attach_phase_stats({}, match, 1, game)
         self.assertEqual(match["players"][0]["phaseStats"]["10"]["cs"], 82)
         self.assertNotIn("15", match["players"][0]["phaseStats"])
         self.assertNotIn("phaseStats", match["players"][1])
+
+    def test_account_lookup_restores_tag_when_eog_only_has_summoner_id(self):
+        from unittest.mock import patch
+        match = {"players": [{"nickname": "alias", "_summonerId": 7}]}
+        profile = {"summonerId": 7, "puuid": "sample-id", "gameName": "sample-name", "tagLine": "abc"}
+        with patch.object(collector, "lcu_request", side_effect=[profile, None]):
+            collector.attach_solo_tiers({}, match)
+        self.assertEqual(match["players"][0], {"nickname": "alias", "puuid": "sample-id",
+                         "riotGameName": "sample-name", "tagLine": "abc"})
 
     def test_timeline_failure_preserves_match(self):
         from unittest.mock import patch

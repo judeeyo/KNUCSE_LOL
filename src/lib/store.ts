@@ -1,3 +1,4 @@
+import { attachMatchComments } from "./match-comments";
 import { getSupabase } from "./supabase";
 import { adminFetch } from "./admin-client";
 import { GROUP_NAME, rowToMatch, type MatchRow } from "./match-normalize";
@@ -64,7 +65,7 @@ export async function getGroup(): Promise<Group> {
   // "없던 경기"는 통계에서 빼고 매치 기록 표시용으로만 따로 둔다
   // MVP·ACE 는 "같은 라인·같은 승패 평균 대비"로 다시 고른다 (기준은 통계에 반영되는 경기)
   const counted = all.filter((m) => !m.excludedReason);
-  const matches = applyRoleRelativeAwards(counted);
+  const matches = attachMatchComments(applyRoleRelativeAwards(counted));
   const excludedMatches = applyRoleRelativeAwards(all.filter((m) => m.excludedReason), counted);
   return { id: GROUP_NAME, name: GROUP_NAME, inviteCode: "", createdAt: "", members, matches, excludedMatches };
 }

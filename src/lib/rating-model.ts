@@ -51,29 +51,34 @@ function performance(me: PlayerStat, opponent: PlayerStat): number | null {
   return values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : null;
 }
 
-function tierEvidence(group: Group, nickname: string, asOf: number, allowManual: boolean) {
-  const manual = allowManual ? group.members.find((m) => m.nickname === nickname)?.tier : undefined;
-  if (parseTierScore(manual) !== null) return { tier: manual, source: "선수 정보 솔랭", precision: 2.5 };
-  const entries = group.matches.flatMap((m) => m.players.filter((p) => p.nickname === nickname).flatMap((p) => {
-    const observedAt = p.rankObservedAt || m.uploadedAt;
-    const date = Date.parse(observedAt || "");
-    // 경기 날짜를 랭크 조회일로 추정하지 않는다. 조회/업로드 시각이 없으면 사용하지 않는다.
-    if (!Number.isFinite(date) || date > asOf) return [];
-    const age = Math.max(0, (asOf - date) / DAY);
-    if (p.rankSnapshot) {
-      const r = p.rankSnapshot;
-      const queue = r.soloTier ? "solo" : r.previousSoloTier ? "past" : r.flexTier ? "flex" : "none";
-      const tier = r.soloTier || r.previousSoloTier || r.flexTier;
-      if (parseTierScore(tier) === null) return [{ tier: undefined, date, precision: 0.5, source: "수집 랭크 없음" }];
-      const precision = (queue === "solo" ? 2.5 : queue === "past" ? 0.8 : 0.3) * Math.pow(0.5, age / 180);
-      return [{ tier, date, precision, source: queue === "solo" ? "수집 솔랭" : queue === "past" ? "과거 솔랭" : "자유랭 보조" }];
+export function tierEvidence(group: Group, nickname: string, asOf: number, allowManual: boolean) {
+  type Observation = { tier?: string; priority: number; source: string; precision: number; date: number };
+  const accounts = new Map<string, Observation>();
+  for (const match of group.matches) {
+    for (const player of match.players) {
+      if (player.nickname !== nickname || (!player.rankSnapshot && !player.soloTier)) continue;
+      const date = Date.parse(player.rankObservedAt || match.uploadedAt || "");
+      if (!Number.isFinite(date) || date > asOf) continue;
+      const account = player.puuid || (player.tagLine ? (player.riotGameName || nickname) + "#" + player.tagLine.toLowerCase() : nickname);
+      if ((accounts.get(account)?.date ?? -Infinity) >= date) continue;
+      const rank = player.rankSnapshot;
+      const solo = rank ? rank.soloTier : player.soloTier;
+      const recent = asOf - date <= 180 * DAY && new Date(date).getUTCFullYear() === new Date(asOf).getUTCFullYear();
+      const priority = solo && recent ? 3 : solo || rank?.previousSoloTier ? 2 : rank?.flexTier ? 1 : 0;
+      const precision = priority === 3 ? (rank ? 2.5 : 1.8) : priority === 2 ? 0.8 : 0.3;
+      accounts.set(account, {
+        tier: solo || rank?.previousSoloTier || rank?.flexTier, date, priority,
+        precision: precision * Math.pow(0.5, (asOf - date) / (180 * DAY)),
+        source: priority === 3 ? "수집 솔랭" : priority === 2 ? "과거 솔랭" : "자유랭 보조",
+      });
     }
-    if (parseTierScore(p.soloTier) === null) return [];
-    return [{ tier: p.soloTier, date, precision: 1.8 * Math.pow(0.5, age / 180), source: "수집 솔랭 · 업로드일 기준" }];
-  }));
-  // 최신 조회 묶음 안에서 솔랭 > 과거 솔랭 > 자유랭을 적용한다. 시즌 초기화 뒤 옛 현재 티어가 부활하지 않게 한다.
-  entries.sort((a, b) => b.date - a.date);
-  return entries[0] || { tier: undefined, source: "티어 미확인", precision: 0.5 };
+  }
+  const entries = [...accounts.values()];
+  const manual = allowManual ? group.members.find(m => m.nickname === nickname)?.tier : undefined;
+  if (manual) entries.push({ tier: manual, priority: 3, date: 0, precision: 2.5, source: "선수 정보 솔랭" });
+  const best = entries.filter(e => parseTierScore(e.tier) !== null).sort((a, b) =>
+    b.priority - a.priority || parseTierScore(b.tier)! - parseTierScore(a.tier)! || b.date - a.date)[0];
+  return best ?? { tier: undefined, priority: 0, source: "티어 미확인", precision: 0.5 };
 }
 
 /** 티어 사전정보 + 상대 포지션 대비 작은 기여도 보정 + 팀 승패의 정규화 로지스틱 추정. */

@@ -36,6 +36,19 @@ describe("context rating", () => {
     const r = estimateRatings(g, { asOf: Date.parse("2026-01-02") });
     expect(r.find((p) => p.nickname === "p0")!.baseline).toBe(3.5);
   });
+  it("계정별 최신 조회 중 높은 솔랭을 쓰고 같은 계정의 강등도 반영한다", () => {
+    const g = fixture();
+    const base = g.matches[0];
+    g.matches = ["에메랄드 4", "골드 2", "실버 1"].map((soloTier, i) => ({
+      ...base, id: String(i), players: base.players.map((p, j) => j ? p : {
+        ...p, puuid: i === 1 ? "other" : "main", rankSnapshot: { soloTier },
+        rankObservedAt: `2026-01-0${i + 1}T00:00:00Z`,
+      }),
+    }));
+    const tier = (day: number) => estimateRatings(g, { asOf: Date.UTC(2026, 0, day, 12) }).find(p => p.nickname === "p0")?.tier;
+    expect(tier(2)).toBe("에메랄드 4");
+    expect(tier(3)).toBe("골드 2");
+  });
   it("빈 전적·전적 제외·불완전 팀을 처리한다", () => {
     const g = fixture();
     g.matches[0].players.pop();

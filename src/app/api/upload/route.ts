@@ -39,7 +39,7 @@ export async function POST(req: NextRequest) {
     inc.id = undefined;
     if (!inc.createdAt) inc.createdAt = new Date().toISOString();
 
-    const report = await ingestMatches(getServiceClient(), [inc], { dryRun: false });
+    const report = await ingestMatches(getServiceClient(), [inc], { dryRun: false, refreshEvidence: source === "history" && match.refreshEvidence === true });
     const item = report.items[0];
     if (item.status === "invalid") {
       return NextResponse.json({ error: `경기 데이터 불완전: ${item.reason}` }, { status: 400 });

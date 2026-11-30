@@ -104,15 +104,15 @@ export function BalanceTab({ playerStats, group, initialMode = "auto" }: { playe
   }, [runId]);
 
   // Build tier overrides from member data
+  const [ratingAsOf] = useState(() => Date.now());
   const tierOverrides = useMemo(() => {
     const map: Record<string, string> = {};
-    const now = Date.now();
     for (const p of playerStats) {
-      const best = tierEvidence(group, p.nickname, now, true);
+      const best = tierEvidence(group, p.nickname, ratingAsOf, true);
       if (best.priority === 3 && best.tier) map[p.nickname] = best.tier;
     }
     return map;
-  }, [group, playerStats]);
+  }, [group, playerStats, ratingAsOf]);
 
   // 선호 포지션: 선수 정보 탭에 설정된 값이 있으면 그걸 쓰고,
   // 없으면 전적(라인별 판수)에서 자동 도출해 모든 선수에게 한번에 적용
@@ -131,7 +131,7 @@ export function BalanceTab({ playerStats, group, initialMode = "auto" }: { playe
     return map;
   }, [group, playerStats]);
 
-  const estimates = useMemo(() => estimateRatings(group), [group]);
+  const estimates = useMemo(() => estimateRatings(group, { asOf: ratingAsOf }), [group, ratingAsOf]);
   const allPlayers = useMemo(() => {
     const players = getBalancerPlayers(playerStats, tierOverrides, lanePrefs);
     if (ratingMethod === "legacy") return players;

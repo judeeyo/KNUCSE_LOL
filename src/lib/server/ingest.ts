@@ -126,7 +126,7 @@ function summarize(inc: IncomingMatch): string {
 export async function ingestMatches(
   sb: SupabaseClient,
   incoming: IncomingMatch[],
-  opts: { dryRun?: boolean; members?: IncomingMember[] } = {}
+  opts: { dryRun?: boolean; refreshEvidence?: boolean; members?: IncomingMember[] } = {}
 ): Promise<IngestReport> {
   const dryRun = Boolean(opts.dryRun);
   const snap = await loadSnapshot(sb);
@@ -192,6 +192,34 @@ export async function ingestMatches(
       continue;
     }
 
+    // 재동기화는 동일 gameId의 참가자 식별·랭크·구간 자료만 보강한다.
+    if (opts.refreshEvidence && decision.action === "update") {
+      const previous = snap.existing.find(m => m.id === decision.existingId)!;
+      const players = previous.players.map(old => {
+        const matches = inc.players.filter(p => {
+          if (old.puuid && p.puuid) return old.puuid === p.puuid;
+          return old.team === p.team && normalizeChampionName(String(old.champion)) === normalizeChampionName(p.champion)
+            && old.kills === p.kills && old.deaths === p.deaths && old.assists === p.assists;
+        });
+        if (matches.length !== 1) return old;
+        const p = matches[0];
+        const [e] = keepRatingEvidence([old], [{ ...p, nickname: String(old.nickname) }]);
+        const updated = { ...old };
+        for (const k of ["puuid", "riotGameName", "tagLine", "rankObservedAt", "rankSnapshot", "soloTier", "phaseStats", "phaseStatsVersion"] as const) {
+          if (e[k] !== undefined) updated[k] = e[k];
+        }
+        if (e.rankSnapshot && !e.rankSnapshot.soloTier) delete updated.soloTier;
+        return updated;
+      });
+      if (!dryRun) {
+        const { error } = await sb.from("matches").update({ players }).eq("id", previous.id);
+        if (error) throw new Error(`경기 보강 실패: ${error.message}`);
+      }
+      previous.players = players;
+      report.updated++;
+      report.items.push({ status: "updated", matchId: previous.id, ...base });
+      continue;
+    }
     const target = decision.action === "update" || decision.action === "merge" ? decision.existingId : null;
     const matchId = target || inc.id || uuid();
     let players = buildPlayers(inc, matchId, snap.aliasMap);

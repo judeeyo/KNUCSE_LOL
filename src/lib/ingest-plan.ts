@@ -99,7 +99,7 @@ export function keepExistingNicknames<T extends NamedPlayer>(
 
 /** 구버전 수집기의 재전송에도 확보한 랭크·구간 지표를 보존한다. */
 export function keepRatingEvidence<T extends {
-  nickname: string; puuid?: string;
+  nickname: string; puuid?: string; riotGameName?: string; tagLine?: string;
   soloTier?: string; rankObservedAt?: string;
   rankSnapshot?: import("./types").PlayerStat["rankSnapshot"];
   phaseStats?: import("./types").PlayerStat["phaseStats"];
@@ -111,6 +111,12 @@ export function keepRatingEvidence<T extends {
     if (!old) return player;
     const previous = old as unknown as T;
     const merged = { ...player };
+    if (previous.puuid && player.puuid && previous.puuid !== player.puuid) return player;
+    merged.puuid ??= previous.puuid;
+    if (!player.tagLine && (!player.riotGameName || player.riotGameName === previous.riotGameName)) {
+      merged.tagLine = previous.tagLine;
+      merged.riotGameName ??= previous.riotGameName;
+    }
     if (previous.phaseStats || player.phaseStats) {
       merged.phaseStats = { ...previous.phaseStats, ...player.phaseStats };
       merged.phaseStatsVersion = 1;

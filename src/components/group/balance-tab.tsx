@@ -1,7 +1,7 @@
 "use client";
 
 import { parsePastedPairs } from "@/lib/pasted-pairs";
-import { estimateRatings, RATING_VERSION } from "@/lib/rating-model";
+import { estimateRatings, tierEvidence, RATING_VERSION } from "@/lib/rating-model";
 import { useState, useMemo, useRef, useEffect } from "react";
 import { analyzeTeams, buildHistoryIndex, type TeamAnalysis } from "@/lib/team-analysis";
 import { BalancePairEditor, type BalancePair } from "./balance-pair-editor";
@@ -106,11 +106,13 @@ export function BalanceTab({ playerStats, group, initialMode = "auto" }: { playe
   // Build tier overrides from member data
   const tierOverrides = useMemo(() => {
     const map: Record<string, string> = {};
-    for (const m of group.members) {
-      if (m.tier) map[m.nickname] = m.tier;
+    const now = Date.now();
+    for (const p of playerStats) {
+      const best = tierEvidence(group, p.nickname, now, true);
+      if (best.priority === 3 && best.tier) map[p.nickname] = best.tier;
     }
     return map;
-  }, [group]);
+  }, [group, playerStats]);
 
   // 선호 포지션: 선수 정보 탭에 설정된 값이 있으면 그걸 쓰고,
   // 없으면 전적(라인별 판수)에서 자동 도출해 모든 선수에게 한번에 적용

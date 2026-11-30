@@ -1,3 +1,5 @@
+import type { Match } from "./types";
+
 // 경기 한줄평 (경기 상세 맨 아래에 표시).
 // Claude 가 경기 기록(KDA·딜·오브젝트·시간)을 보고 직접 쓴 문장이며, 자동 생성이 아니다.
 // 원칙: 기록에 있는 사실만, 사람을 깎아내리는 말은 쓰지 않는다. 키 = 경기 id (matches.id).
@@ -34,3 +36,24 @@ export const MATCH_COMMENTS: Record<string, MatchComment> = {
     writtenAt: "2026-11-26",
   },
 };
+
+/** 최근 통계 반영 5경기에 표시할 한줄평. 경기 조회 시점의 기록으로 계산한다. */
+export function attachMatchComments(matches: Match[]): Match[] {
+  const latest = matches.filter(m => !m.excludedReason)
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id)).slice(0, 5);
+  const comments = new Map<string, string>();
+  for (const m of latest) {
+    const winners = m.players.filter(p => p.win);
+    const losers = m.players.filter(p => !p.win);
+    if (winners.length !== 5 || losers.length !== 5) continue;
+    const team = winners[0].team === "blue" ? "블루" : "레드";
+    const kills = winners.reduce((sum, p) => sum + p.kills, 0);
+    const against = losers.reduce((sum, p) => sum + p.kills, 0);
+    const lead = [...winners].sort((a, b) => b.kills + b.assists - a.kills - a.assists || a.deaths - b.deaths)[0];
+    const opening = kills < against ? `킬 수는 ${kills} 대 ${against}로 뒤졌지만 ${team} 팀이 승리했다.` :
+      `${team} 팀 승리. 양 팀 킬 수는 ${kills} 대 ${against}였다.`;
+    const highlight = kills > 0 ? ` ${lead.nickname}(${lead.champion})의 기록은 ${lead.kills}킬 ${lead.deaths}데스 ${lead.assists}어시스트.` : "";
+    comments.set(m.id, MATCH_COMMENTS[m.id]?.text ?? opening + highlight);
+  }
+  return matches.map(m => ({ ...m, comment: comments.get(m.id) }));
+}

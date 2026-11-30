@@ -22,6 +22,7 @@ export interface Member {
 export type Lane = "top" | "jungle" | "mid" | "adc" | "support";
 
 export interface Match {
+  comment?: string;
   id: string;
   groupId: string;
   createdAt: string;
@@ -89,6 +90,7 @@ export interface PlayerStat {
   noVision?: boolean;
   // 수집기가 기록하는 계정 정보 (예전 기록에는 없음)
   puuid?: string;
+  riotGameName?: string;
   tagLine?: string;
   soloTier?: string;
   rankObservedAt?: string;

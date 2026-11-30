@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useMemo, useCallback } from "react";
+import { useEffect, useState, useMemo, useCallback, useRef } from "react";
 import Link from "next/link";
 import { getGroup, deleteMatch as deleteMatchApi } from "@/lib/store";
 import { buildPlayerStats, computeAwards } from "@/lib/stats";
@@ -59,11 +59,13 @@ export default function MainGroupPage() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [retrying, setRetrying] = useState(false);
 
-  const loadData = useCallback(async () => {
+  const loadSequence = useRef(0);
+  const loadData = useCallback(async (background = false) => {
+    const sequence = ++loadSequence.current;
     // 같은 세션 내 재방문이면 캐시로 즉시 렌더한 뒤, 네트워크로 최신 데이터를 덮어쓴다.
     try {
       const cached = sessionStorage.getItem(CACHE_KEY);
-      if (cached) {
+      if (!background && cached) {
         setGroup(JSON.parse(cached) as Group);
         setLoading(false);
       }
@@ -77,10 +79,12 @@ export default function MainGroupPage() {
     try {
       g = await getGroup();
     } catch (err) {
+      if (sequence !== loadSequence.current || background) return;
       setLoadError(err instanceof Error ? err.message : String(err));
       setLoading(false);
       return;
     }
+    if (sequence !== loadSequence.current) return;
     setLoadError(null);
     setGroup(g);
     setLoading(false);
@@ -106,6 +110,17 @@ export default function MainGroupPage() {
     if (fromUrl && TABS.some((t) => t.key === fromUrl)) setTabState(fromUrl as Tab);
     loadData();
   }, [loadData]);
+
+  useEffect(() => {
+    if (tab !== "matches") return;
+    const refresh = () => { if (!document.hidden) void loadData(true); };
+    const timer = window.setInterval(refresh, 60_000);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [tab, loadData]);
 
   // 상세 화면에서 돌아왔으면 보던 스크롤 위치로 복원 (목록이 그려진 뒤 한 번)
   useEffect(() => {

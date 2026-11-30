@@ -27,6 +27,7 @@ import ssl
 import base64
 import threading
 import subprocess
+import urllib.parse
 import urllib.request
 import urllib.error
 from datetime import datetime
@@ -262,6 +263,12 @@ def attach_phase_stats(lock_info, match_data, game_id, full_game=None):
         log(f"  구간 지표 미수집: {type(error).__name__}")
 
 
+def riot_identity(record):
+    name = record.get("gameName") or record.get("riotIdGameName") or record.get("summonerName")
+    tag = record.get("tagLine") or record.get("riotIdTagLine") or record.get("riotIdTagline")
+    return {k: v.strip() for k, v in (("riotGameName", name), ("tagLine", tag)) if isinstance(v, str) and v.strip()}
+
+
 def attach_solo_tiers(lock_info, match_data):
     """참가자별 현재 솔랭 티어를 롤 클라이언트에서 조회해 기록해 둔다 (실패해도 무시).
     조회 시각을 함께 보관하며 시험 점수 모델의 사전정보로 사용한다."""
@@ -269,8 +276,20 @@ def attach_solo_tiers(lock_info, match_data):
         return
     for p in match_data.get("players", []):
         puuid = p.get("puuid")
+        summoner_id = str(p.pop("_summonerId", "") or "")
+        if not puuid and summoner_id.isdigit() and int(summoner_id) > 0:
+            profile = lcu_request(lock_info, "/lol-summoner/v1/summoners/" + summoner_id)
+            if isinstance(profile, dict) and str(profile.get("summonerId")) == summoner_id and profile.get("puuid"):
+                puuid = p["puuid"] = profile["puuid"]
+                p.update(riot_identity(profile))
         if not puuid:
             continue
+        if not p.get("tagLine") or not p.get("riotGameName"):
+            profile = lcu_request(lock_info, "/lol-summoner/v2/summoners/puuid/" + urllib.parse.quote(puuid, safe=""))
+            if isinstance(profile, dict) and profile.get("puuid") == puuid:
+                identity = riot_identity(profile)
+                if identity.get("riotGameName") and identity.get("tagLine"):
+                    p.update(identity)
         try:
             stats = lcu_request(lock_info, f"/lol-ranked/v1/ranked-stats/{puuid}")
             tier = solo_tier_from_ranked(stats)
@@ -338,7 +357,7 @@ def keep_unuploaded(match_data, known):
 # ─── 과거 경기 자동 동기화 ───
 
 def _synced_path():
-    return os.path.join(get_data_dir(), "synced_games.json")
+    return os.path.join(get_data_dir(), "synced_games_identity_v2.json")
 
 
 def load_synced():
@@ -358,10 +377,10 @@ def save_synced(ids):
 
 def auto_sync_history(lock_info, force=False):
     """롤에 로그인한 계정의 과거 내전 중 아직 안 올린 것을 올린다. (올린 수, 건너뛴 수) 반환.
-    같은 계정은 HISTORY_SYNC_INTERVAL 마다 한 번만. 한 번 처리한 경기는 synced_games.json 에 기억한다."""
+    같은 계정은 HISTORY_SYNC_INTERVAL 마다 한 번만. 한 번 처리한 경기는 synced_games_identity_v2.json 에 기억한다."""
     puuid = get_current_puuid(lock_info) or "unknown"
     cfg = load_config()
-    last = (cfg.get("history_synced_at") or {}).get(puuid, 0)
+    last = (cfg.get("history_synced_identity_v2_at") or {}).get(puuid, 0)
     if not force and time.time() - last < HISTORY_SYNC_INTERVAL:
         return 0, 0
     if not get_upload_token():
@@ -374,6 +393,8 @@ def auto_sync_history(lock_info, force=False):
         log(f"  🔄 과거 경기 자동 동기화: 확인할 커스텀 게임 {len(games)}개")
         naejeon, excluded = classify_custom_games(lock_info, games)
         for g, _ in excluded:
+            if not g.get("_full"):
+                continue
             synced.add(str(g.get("gameId")))  # 내전이 아님 — 다시 볼 필요 없음
         for g in naejeon:
             match_data, raw = build_history_match(lock_info, g)
@@ -385,6 +406,7 @@ def auto_sync_history(lock_info, force=False):
                 synced.add(str(g.get("gameId")))
                 skipped += 1
                 continue
+            match_data["refreshEvidence"] = True
             status, result = deliver(match_data, source="history", raw=raw)
             if status in ("ok", "rejected"):
                 synced.add(str(g.get("gameId")))
@@ -395,7 +417,7 @@ def auto_sync_history(lock_info, force=False):
         save_synced(synced)
         log(f"  🔄 과거 경기 자동 동기화 완료: 올림 {uploaded}건, 멤버가 아니라 건너뜀 {skipped}건")
     cfg = load_config()
-    cfg.setdefault("history_synced_at", {})[puuid] = time.time()
+    cfg.setdefault("history_synced_identity_v2_at", {})[puuid] = time.time()
     save_config(cfg)
     return uploaded, skipped
 
@@ -815,7 +837,8 @@ def format_match_data(eog_data):
                 "nickname": nickname,
                 # 계정 고유 ID·태그: 닉네임이 바뀌어도 같은 사람으로 이어 주고, 나중에 티어를 조회할 때 쓴다
                 "puuid": p.get("puuid") or None,
-                "tagLine": p.get("riotIdTagLine") or p.get("tagLine") or None,
+                **riot_identity(p),
+                "_summonerId": p.get("summonerId"),
                 "champion": champion,
                 "team": team_side,
                 "win": is_winner,
@@ -970,6 +993,7 @@ def enrich_from_history(lock_info, match_data, game_id):
         stats = p.get("stats", {})
         extra = {
             "puuid": info.get("puuid"),
+            "identity": riot_identity(info),
             "loadout": loadout_from_history(p),
             "lane": lane_from_timeline(p),
             "turretDamage": stats.get("damageDealtToTurrets", 0),
@@ -992,6 +1016,8 @@ def enrich_from_history(lock_info, match_data, game_id):
             continue
         if extra["puuid"]:
             mp["puuid"] = extra["puuid"]
+        if extra["identity"].get("tagLine"):
+            mp.update(extra["identity"])
         if extra["lane"]:
             mp["lane"] = extra["lane"]
         if extra["turretDamage"]:
@@ -1347,7 +1373,8 @@ def format_history_match(game):
         player = {
             "nickname": id_map.get(pid, f"Player{pid}"),
             "puuid": (ident_map.get(pid) or {}).get("puuid") or None,
-            "tagLine": (ident_map.get(pid) or {}).get("tagLine") or (ident_map.get(pid) or {}).get("riotIdTagline") or None,
+            **riot_identity(ident_map.get(pid) or {}),
+            "_summonerId": (ident_map.get(pid) or {}).get("summonerId"),
             "champion": champion_id_to_name(p.get("championId")),
             "lane": lane_from_timeline(p),
             "team": team_side,

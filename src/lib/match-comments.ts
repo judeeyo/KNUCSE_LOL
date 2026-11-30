@@ -1,15 +1,19 @@
 import type { Match } from "./types";
 
-// 경기 한줄평 (경기 상세 맨 아래에 표시).
-// Claude 가 경기 기록(KDA·딜·오브젝트·시간)을 보고 직접 쓴 문장이며, 자동 생성이 아니다.
-// 원칙: 기록에 있는 사실만, 사람을 깎아내리는 말은 쓰지 않는다. 키 = 경기 id (matches.id).
-// 새 한줄평은 최근 경기부터 추가 (사용자 요청 2026-11-26: "최근 5게임만").
+// 한줄평은 사용자 요청을 받은 경기만 직접 작성한다.
+// 타임라인이 있는 경기에서만 교전 시점과 라인전 우위를 단정한다.
+// 활약과 아쉬운 점은 경기 기록에 근거해 구체적으로 적는다.
 export interface MatchComment {
   text: string;
   writtenAt: string; // YYYY-MM-DD
 }
 
 export const MATCH_COMMENTS: Record<string, MatchComment> = {
+  // 11/29 22:17 · 31:08 · 블루 승 28:14
+  "111cedff-efd6-4aa7-9239-c37ac11921aa": {
+    text: "퍼스트 블러드를 낸 이찬웅의 유나라가 14/1/4에 경기 최다 딜 4.29만을 넣으며 블루의 28:14 승리를 이끌었다. 이동희의 문도도 8/0/5에 포탑 피해 1.36만으로 힘을 보탰다. 레드는 Eddie의 시비르가 3.25만 딜을 넣었지만, 최보규의 갈리오가 0/6/9로 마치고 최종 골드에서 상대 빅토르에게 3,237골드 뒤진 점이 아쉬웠다.",
+    writtenAt: "2026-11-30",
+  },
   // 11/26 00:00 · 31:57 · 블루 승 27:12
   "bacb1204-1bab-4749-a504-eb21f371860e": {
     text: "용 4개·바론 2개를 쓸어 담은 블루의 완승. 퍼스트 블러드로 시작한 Eddie 카이사가 12킬로 앞장섰고, 레드 우효원 카밀은 0데스에 이 판 최고 딜(3.5만)을 넣고도 흐름을 혼자 되돌리진 못했다.",
@@ -37,23 +41,10 @@ export const MATCH_COMMENTS: Record<string, MatchComment> = {
   },
 };
 
-/** 최근 통계 반영 5경기에 표시할 한줄평. 경기 조회 시점의 기록으로 계산한다. */
+/** 최근 통계 반영 5경기 중 직접 작성된 평을 붙인다. */
 export function attachMatchComments(matches: Match[]): Match[] {
   const latest = matches.filter(m => !m.excludedReason)
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id)).slice(0, 5);
-  const comments = new Map<string, string>();
-  for (const m of latest) {
-    const winners = m.players.filter(p => p.win);
-    const losers = m.players.filter(p => !p.win);
-    if (winners.length !== 5 || losers.length !== 5) continue;
-    const team = winners[0].team === "blue" ? "블루" : "레드";
-    const kills = winners.reduce((sum, p) => sum + p.kills, 0);
-    const against = losers.reduce((sum, p) => sum + p.kills, 0);
-    const lead = [...winners].sort((a, b) => b.kills + b.assists - a.kills - a.assists || a.deaths - b.deaths)[0];
-    const opening = kills < against ? `킬 수는 ${kills} 대 ${against}로 뒤졌지만 ${team} 팀이 승리했다.` :
-      `${team} 팀 승리. 양 팀 킬 수는 ${kills} 대 ${against}였다.`;
-    const highlight = kills > 0 ? ` ${lead.nickname}(${lead.champion})의 기록은 ${lead.kills}킬 ${lead.deaths}데스 ${lead.assists}어시스트.` : "";
-    comments.set(m.id, MATCH_COMMENTS[m.id]?.text ?? opening + highlight);
-  }
-  return matches.map(m => ({ ...m, comment: comments.get(m.id) }));
+  const recentIds = new Set(latest.map(m => m.id));
+  return matches.map(m => ({ ...m, comment: recentIds.has(m.id) ? MATCH_COMMENTS[m.id]?.text : undefined }));
 }

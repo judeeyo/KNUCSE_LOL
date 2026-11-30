@@ -377,6 +377,7 @@ class CollectorTest(unittest.TestCase):
         self.assertEqual(last["gameId"], 93)
         self.assertEqual(last["objectives"]["blue"]["towers"], 9)
         self.assertEqual(last["players"][0]["items"][0], 3089)
+        self.assertEqual(last["players"][0]["puuid"], "p-0")
 
     def test_embedded_token_is_used_when_nothing_is_configured(self):
         self.assertEqual(collector.get_upload_token(), "")
@@ -475,7 +476,7 @@ class RatingExtensionTests(unittest.TestCase):
         from unittest.mock import patch
         match = {"players": [{"puuid": "p"}, {"puuid": "unknown"}]}
         game = {"participantIdentities": [{"participantId": 1, "player": {"puuid": "p"}}]}
-        timeline = {"frames": [{"timestamp": 600000, "participantFrames": {"1": {
+        timeline = {"frames": [{"timestamp": 600350, "participantFrames": {"1": {
             "totalGold": 4000, "xp": 5000, "minionsKilled": 80, "jungleMinionsKilled": 2}}}]}
         with patch.object(collector, "lcu_request", return_value=timeline):
             collector.attach_phase_stats({}, match, 1, game)

@@ -226,6 +226,7 @@ def attach_phase_stats(lock_info, match_data, game_id, full_game=None):
         full = full_game or get_full_game(lock_info, game_id)
         timeline = lcu_request(lock_info, f"/lol-match-history/v1/game-timelines/{game_id}")
         if not isinstance(full, dict) or not timeline:
+            log("  구간 지표 미수집: 경기 상세 또는 타임라인 응답 없음")
             return
         frames = timeline.get("frames", []) if isinstance(timeline, dict) else timeline
         if not isinstance(frames, list):
@@ -240,10 +241,10 @@ def attach_phase_stats(lock_info, match_data, game_id, full_game=None):
             for minute in (10, 15):
                 target = minute * 60000
                 candidates = [f for f in frames if isinstance(f, dict) and isinstance(f.get("timestamp"), (int, float))
-                              and 0 <= target - f["timestamp"] <= 1500]
+                              and abs(target - f["timestamp"]) <= 1500]
                 if not candidates:
                     continue
-                frame = max(candidates, key=lambda f: f["timestamp"])
+                frame = min(candidates, key=lambda f: (abs(target - f["timestamp"]), f["timestamp"]))
                 stats = (frame.get("participantFrames") or {}).get(participant_id)
                 if not isinstance(stats, dict):
                     continue
@@ -255,6 +256,8 @@ def attach_phase_stats(lock_info, match_data, game_id, full_game=None):
             if snapshots:
                 player["phaseStats"] = snapshots
                 player["phaseStatsVersion"] = 1
+        counts = [sum(key in (p.get("phaseStats") or {}) for p in match_data["players"]) for key in ("10", "15")]
+        log(f"  구간 지표 수집: 10분 {counts[0]}명, 15분 {counts[1]}명")
     except Exception as error:
         log(f"  구간 지표 미수집: {type(error).__name__}")
 
@@ -961,27 +964,34 @@ def enrich_from_history(lock_info, match_data, game_id):
         for i in full.get("participantIdentities", [])
     }
     extra_by_name = {}
+    extra_by_id = {}
     for p in full.get("participants", []):
         info = ident_map.get(p.get("participantId"), {})
-        name = (
-            info.get("summonerName")
-            or info.get("gameName")
-            or info.get("riotIdGameName")
-        )
-        if not name:
-            continue
         stats = p.get("stats", {})
-        extra_by_name[name] = {
+        extra = {
+            "puuid": info.get("puuid"),
             "loadout": loadout_from_history(p),
             "lane": lane_from_timeline(p),
             "turretDamage": stats.get("damageDealtToTurrets", 0),
             "firstBlood": stats.get("firstBloodKill", False),
             "largestMultiKill": stats.get("largestMultiKill", 0),
         }
+        if extra["puuid"]:
+            extra_by_id[extra["puuid"]] = extra
+        for name in {info.get(k) for k in ("summonerName", "gameName", "riotIdGameName")} - {None, ""}:
+            extra_by_name.setdefault(name, []).append(extra)
     for mp in match_data["players"]:
-        extra = extra_by_name.get(mp["nickname"])
+        extra = extra_by_id.get(mp.get("puuid"))
+        if not extra:
+            same_name = extra_by_name.get(mp["nickname"], [])
+            if len(same_name) == 1:
+                candidate = same_name[0]
+                if not mp.get("puuid") or not candidate["puuid"]:
+                    extra = candidate
         if not extra:
             continue
+        if extra["puuid"]:
+            mp["puuid"] = extra["puuid"]
         if extra["lane"]:
             mp["lane"] = extra["lane"]
         if extra["turretDamage"]:
@@ -1095,6 +1105,7 @@ def process_pending_enrich(lock_info):
             ok = False
         if ok:
             del _pending_enrich[game_id]
+            attach_solo_tiers(lock_info, item["match"])
             status, result = deliver(item["match"], source="collector")
             log(f"  🧩 경기 {game_id} 상세(아이템·룬·오브젝트) 보강 후 다시 업로드: " + describe_upload(status, result))
         elif item["tries"] >= ENRICH_MAX_TRIES:

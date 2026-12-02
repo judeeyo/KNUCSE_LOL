@@ -1,7 +1,9 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import { personalPerformance } from "@/lib/personal-performance";
+import type { Match } from "@/lib/types";
 import { playerHref } from "@/lib/profile";
 import { rememberListPosition } from "@/lib/list-position";
 import { StatTable, stickyHead } from "@/components/ui/stat-table";
@@ -11,7 +13,7 @@ import { ChevronLeft, ChevronRight, Crown } from "lucide-react";
 import { activityOf, formatLastPlayed, INACTIVE_DAYS, leaderboardMinGames, rankMomentum, type PlayerStats, type Award } from "@/lib/stats";
 
 type SortKey =
-  | "totalScore" | "winRate" | "avgKda" | "csPerMin" | "avgVision"
+  | "personal" | "totalScore" | "winRate" | "avgKda" | "csPerMin" | "avgVision"
   | "avgKillParticipation" | "damagePerGold" | "mvpCount" | "gamesPlayed";
 
 const MULTIKILL_LABEL: Record<number, string> = {
@@ -47,12 +49,14 @@ function SortTh({
 export function PlayerStatsTab({
   playerStats,
   awards,
-  matchCount,
+  matches,
 }: {
   playerStats: PlayerStats[];
   awards: Award[];
-  matchCount: number;
+  matches: Match[];
 }) {
+  const matchCount = matches.length;
+  const personal = useMemo(() => personalPerformance(matches), [matches]);
   const [showAll, setShowAll] = useState(false);
   // 기준 시각은 탭을 열 때 한 번만 잡는다 (렌더마다 바뀌지 않게)
   const [now] = useState(() => Date.now());
@@ -76,12 +80,14 @@ export function PlayerStatsTab({
   // 최근 참가 보정: 한 달이 지나면 순위 점수를 조금씩 낮추고, 3개월 이상 미참여는 정렬과 무관하게 맨 아래
   const activity = new Map(eligible.map((p) => [p.nickname, activityOf(p.lastPlayedAt, now)]));
   const rankScore = (p: PlayerStats) => p.totalScore * (activity.get(p.nickname)?.factor ?? 1);
-  const valueOf = (p: PlayerStats) => (sortBy === "totalScore" ? rankScore(p) : (p[sortBy] as number));
+  const valueOf = (p: PlayerStats) => sortBy === "personal" ? personal.get(p.nickname)?.score : (sortBy === "totalScore" ? rankScore(p) : (p[sortBy] as number));
   const sorted = [...eligible].sort((a, b) => {
     const ia = activity.get(a.nickname)?.inactive ? 1 : 0;
     const ib = activity.get(b.nickname)?.inactive ? 1 : 0;
     if (ia !== ib) return ia - ib;
-    const diff = valueOf(a) - valueOf(b);
+    const left = valueOf(a), right = valueOf(b);
+    if (left === undefined || right === undefined) return Number(left === undefined) - Number(right === undefined);
+    const diff = left - right;
     return sortAsc ? diff : -diff;
   });
   const inactiveCount = sorted.filter((p) => activity.get(p.nickname)?.inactive).length;
@@ -119,6 +125,7 @@ export function PlayerStatsTab({
       <div className="text-xs text-ink-tertiary break-keep">
         🕒 마지막 참가 후 한 달이 지나면 순위 점수를 조금씩 낮추고(최대 15%), {INACTIVE_DAYS}일 이상 참가하지 않은 선수는 맨 아래에 ⚠️로 표시합니다.
       </div>
+      <p className="text-xs text-ink-tertiary">개인 활약(시험)은 같은 경기의 맞라인 상대와 전투·성장·시야를 비교한 점수예요. 50점이 대등하며, 비교한 경기가 적을수록 50점에 가깝게 표시해요.</p>
       <StatTable>
             <thead className={stickyHead}>
               <tr className="text-ink-subtle text-xs border-b border-hairline">
@@ -141,6 +148,7 @@ export function PlayerStatsTab({
                   sortKey="totalScore"
                   title="그룹 내 백분위 가중합 (0~100): 승률(판수 보정) 30% + MVP/ACE 15% + KDA 10% + 킬관여 10% + 분당CS 10% + 시야 10% + 골드당 딜 10% + 판수 5%, 판수가 적으면 신뢰도 계수로 감점. 마지막 참가 후 한 달이 지나면 최대 15%까지 감점"
                 />
+                <SortTh {...thProps} label="개인 활약 (시험)" sortKey="personal" title="같은 경기 맞라인 상대와 전투·성장·시야를 비교합니다. 50점이 대등하며 중립 5판을 더해 소표본을 보정합니다." />
               </tr>
             </thead>
             <tbody>
@@ -233,6 +241,9 @@ export function PlayerStatsTab({
                       {rankScore(entry).toFixed(1)}
                     </span>
                     {act.factor < 1 && !act.inactive && <div className="text-[10px] text-ink-tertiary">휴식 감점</div>}
+                  </td>
+                  <td className="text-center py-3 px-2" title={`맞라인 비교 ${personal.get(entry.nickname)?.games ?? 0}판`}>
+                    {personal.get(entry.nickname)?.score.toFixed(1) ?? "—"}
                   </td>
                 </tr>
                 );

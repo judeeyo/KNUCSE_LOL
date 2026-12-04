@@ -119,10 +119,21 @@ export function RivalryTab({ group }: { group: Group }) {
             {f.pairs.flatMap((r) => r.games).sort((a, b) => Date.parse(b.match.createdAt) - Date.parse(a.match.createdAt)).slice(0, 3).map((g) => {
               const winner = g.aWin ? g.a : g.b;
               const opponent = g.aWin ? g.b : g.a;
+              const swings = (["10", "15"] as const).flatMap(minute => {
+                const a = winner.phaseStats?.[minute];
+                const b = opponent.phaseStats?.[minute];
+                if (!a || !b) return [];
+                const signed = (n: number) => (n > 0 ? "+" : "") + n.toLocaleString("ko-KR");
+                return [`${minute}분 · 골드 ${signed(a.gold - b.gold)} / 경험치 ${signed(a.xp - b.xp)} / CS ${signed(a.cs - b.cs)}`];
+              });
               return <li key={g.match.id}><Link href={`/group/main/match/${g.match.id}`} onClick={open}
                 className="block rounded py-2 text-sm hover:bg-surface-2">
                 <span className="block text-xs text-ink-subtle">{new Date(g.match.createdAt).toLocaleDateString("ko-KR", { timeZone: "Asia/Seoul" })} · {g.match.gameDuration}</span>
                 <strong>{winner.nickname}</strong> 팀 승리 · {winner.champion} vs {opponent.nickname}의 {opponent.champion}
+                {swings.length > 0 && <span className="mt-1 block text-xs text-ink-muted">
+                  {winner.nickname} 기준 맞라인 차이
+                  {swings.map(line => <span key={line} className="block">{line}</span>)}
+                </span>}
               </Link></li>;
             })}
           </ol>

@@ -43,14 +43,11 @@ export function SplashBg({ champion, side }: { champion: string | null; side: "l
 }
 
 function describeLane(a: PlayerStat, b: PlayerStat) {
-  const value = (delta: number, unit: string) => delta === 0 ? `${unit} 동률`
-    : `${delta > 0 ? a.nickname : b.nickname} ${Math.abs(delta).toLocaleString("ko-KR")}${unit} 우세`;
   const stages = (["10", "15"] as const).flatMap(minute => {
     const left = a.phaseStats?.[minute];
     const right = b.phaseStats?.[minute];
     if (!left || !right) return [];
-    return [{ minute, gold: left.gold - right.gold, summary: [value(left.gold - right.gold, "골드"),
-      value(left.xp - right.xp, "경험치"), value(left.cs - right.cs, "CS")].join(", ") }];
+    return [{ minute, gold: left.gold - right.gold, xp: left.xp - right.xp, cs: left.cs - right.cs }];
   });
   const [early, late] = stages;
   let swing: string | undefined;
@@ -62,6 +59,32 @@ function describeLane(a: PlayerStat, b: PlayerStat) {
   return { stages, swing };
 }
 
+function LaneScoreboard({ blue, red, stage }: {
+  blue: PlayerStat; red: PlayerStat; stage: ReturnType<typeof describeLane>["stages"][number];
+}) {
+  const metrics = [
+    { label: "골드", delta: stage.gold, unit: "G" },
+    { label: "경험치", delta: stage.xp, unit: "XP" },
+    { label: "CS", delta: stage.cs, unit: "개" },
+  ];
+  return <dl className="divide-y divide-hairline/60 rounded-lg border border-hairline bg-surface-1">
+    {metrics.map(({ label, delta, unit }) => {
+      const leader = delta > 0 ? blue : red;
+      const tone = delta > 0 ? "text-blue-300" : "text-red-300";
+      return <div key={label} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-3 py-2">
+        <dt className="text-xs font-medium text-ink-muted">{label}</dt>
+        <dd className={`flex flex-wrap items-baseline gap-x-2 text-right ${delta === 0 ? "text-ink-subtle" : tone}`}>
+          {delta === 0 ? <span className="text-xs">동률</span> : <>
+            <span className="text-xs font-medium">{leader.nickname}</span>
+            <strong className="tabular-nums">+{Math.abs(delta).toLocaleString("ko-KR")}{unit}</strong>
+            <span className="text-xs">우세</span>
+          </>}
+        </dd>
+      </div>;
+    })}
+  </dl>;
+}
+
 function BattleCard({ game, onOpen }: { game: RivalGame; onOpen: () => void }) {
   const { a, b, match } = game;
   const blue = a.team === "blue" ? a : b;
@@ -70,10 +93,10 @@ function BattleCard({ game, onOpen }: { game: RivalGame; onOpen: () => void }) {
   const firstBlood = [blue, red].find(player => player.firstBlood);
   const ids = new Map(match.players.flatMap(player =>
     player.killTimeline ? [[player.killTimeline.participantId, player] as const] : []));
-  const timeline = stages.map(stage => ({
+  const timeline: { timestamp: number; time: string; content: React.ReactNode }[] = stages.map(stage => ({
     timestamp: Number(stage.minute) * 60000,
     time: `${stage.minute}분`,
-    text: stage.summary + ".",
+    content: <LaneScoreboard blue={blue} red={red} stage={stage} />,
   }));
   for (const victim of [blue, red]) {
     for (const event of victim.killTimeline?.deaths ?? []) {
@@ -86,7 +109,7 @@ function BattleCard({ game, onOpen }: { game: RivalGame; onOpen: () => void }) {
       timeline.push({
         timestamp: event.timestamp,
         time: `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`,
-        text: `${killer ? killer.nickname + " → " : ""}${victim.nickname} 사망${solo ? " · 상대 탑 솔킬" : jungler ? ` · 정글 ${jungler.nickname} 킬 관여` : ""}`,
+        content: <span>{`${killer ? killer.nickname + " → " : ""}${victim.nickname} 사망${solo ? " · 상대 탑 솔킬" : jungler ? ` · 정글 ${jungler.nickname} 킬 관여` : ""}`}</span>,
       });
     }
   }
@@ -112,12 +135,15 @@ function BattleCard({ game, onOpen }: { game: RivalGame; onOpen: () => void }) {
           {new Date(match.createdAt).toLocaleString("ko-KR", { timeZone: "Asia/Seoul", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })} · {match.gameDuration}
         </p>
         {firstBlood && <p>경기 첫 킬 · {firstBlood.nickname} ({firstBlood.champion})</p>}
-        {timeline.length > 0 && <ol className="space-y-2 border-l border-hairline pl-3">
-          {timeline.sort((x, y) => x.timestamp - y.timestamp).map(({ time, text }, index) =>
-            <li key={`${time}-${index}`} className="grid grid-cols-[3.5rem_1fr] gap-2">
-              <strong className="tabular-nums text-ink">{time}</strong><span>{text}</span>
+        {timeline.length > 0 && <div>
+          <h4 className="mb-2 text-xs font-bold text-ink">라인전 관전 포인트</h4>
+          <ol className="space-y-3">
+          {timeline.sort((x, y) => x.timestamp - y.timestamp).map(({ time, content }, index) =>
+            <li key={`${time}-${index}`} className="grid grid-cols-[3rem_minmax(0,1fr)] items-start gap-2">
+              <strong className="rounded bg-surface-3 px-1 py-1 text-center text-xs tabular-nums text-ink">{time}</strong>{content}
             </li>)}
-        </ol>}
+          </ol>
+        </div>}
         {swing && <p className="rounded-md bg-surface-1 px-2 py-1.5">{swing}</p>}
         {(!blue.killTimeline || !red.killTimeline) && <p className="text-xs text-ink-tertiary">킬 타임라인 미수집</p>}
       </div>

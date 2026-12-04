@@ -112,7 +112,7 @@ export default function MainGroupPage() {
   }, [loadData]);
 
   useEffect(() => {
-    if (tab !== "matches") return;
+    if (tab !== "matches" && tab !== "rivalry") return;
     const refresh = () => { if (!document.hidden) void loadData(true); };
     const timer = window.setInterval(refresh, 60_000);
     document.addEventListener("visibilitychange", refresh);

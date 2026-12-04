@@ -11,7 +11,7 @@ import { LANE_LABEL } from "@/lib/profile";
 import {
   buildFeatured, buildRivalries, FEATURED_GROUPS, rivalryHref, MOMENTUM_GAMES, type Rivalry, type RivalryTitle,
 } from "@/lib/rivalry";
-import type { Group, Lane } from "@/lib/types";
+import type { Group, Lane, PlayerStat } from "@/lib/types";
 
 const LANES: (Lane | "all")[] = ["all", "top", "jungle", "mid", "adc", "support"];
 
@@ -42,6 +42,26 @@ export function SplashBg({ champion, side }: { champion: string | null; side: "l
   );
 }
 
+function describeLane(a: PlayerStat, b: PlayerStat) {
+  const value = (delta: number, unit: string) => delta === 0 ? `${unit} 동률`
+    : `${delta > 0 ? a.nickname : b.nickname} ${Math.abs(delta).toLocaleString("ko-KR")}${unit} 우세`;
+  const stages = (["10", "15"] as const).flatMap(minute => {
+    const left = a.phaseStats?.[minute];
+    const right = b.phaseStats?.[minute];
+    if (!left || !right) return [];
+    return [{ minute, gold: left.gold - right.gold, summary: [value(left.gold - right.gold, "골드"),
+      value(left.xp - right.xp, "경험치"), value(left.cs - right.cs, "CS")].join(", ") }];
+  });
+  const [early, late] = stages;
+  let swing: string | undefined;
+  if (early && late && early.gold !== late.gold) {
+    const gaining = late.gold > early.gold ? a.nickname : b.nickname;
+    const change = Math.abs(late.gold - early.gold).toLocaleString("ko-KR");
+    swing = `10~15분 사이 상대 대비 골드 차이가 ${gaining} 쪽으로 ${change}골드 움직였어요.`;
+  }
+  return { stages, swing };
+}
+
 /** 최근 맞대결을 점으로 (a 이기면 파랑, b 이기면 빨강, 오른쪽이 최신) */
 export function MomentumDots({ r, count = MOMENTUM_GAMES, size = "sm" }: { r: Rivalry; count?: number; size?: "sm" | "md" }) {
   const recent = r.games.slice(-count);
@@ -49,7 +69,7 @@ export function MomentumDots({ r, count = MOMENTUM_GAMES, size = "sm" }: { r: Ri
   return (
     <span className="inline-flex items-center gap-0.5" aria-label={`최근 ${recent.length}번: ${recent.map((g) => (g.aWin ? r.a.nickname : r.b.nickname)).join(", ")} 승`}>
       {recent.map((g, i) => (
-        <span key={g.match.id}
+        <span key={g.match.id} title={`${g.aWin ? r.a.nickname : r.b.nickname} 팀 승리`}
           className={`inline-flex items-center justify-center rounded-sm font-bold ${dot} ${g.aWin ? "bg-blue-500/70 text-blue-50" : "bg-red-500/70 text-red-50"} ${i === recent.length - 1 ? "ring-1 ring-ink/60" : ""}`}>
           {size === "md" ? (g.aWin ? r.a.nickname : r.b.nickname).charAt(0) : ""}
         </span>
@@ -119,21 +139,21 @@ export function RivalryTab({ group }: { group: Group }) {
             {f.pairs.flatMap((r) => r.games).sort((a, b) => Date.parse(b.match.createdAt) - Date.parse(a.match.createdAt)).slice(0, 3).map((g) => {
               const winner = g.aWin ? g.a : g.b;
               const opponent = g.aWin ? g.b : g.a;
-              const swings = (["10", "15"] as const).flatMap(minute => {
-                const a = winner.phaseStats?.[minute];
-                const b = opponent.phaseStats?.[minute];
-                if (!a || !b) return [];
-                const signed = (n: number) => (n > 0 ? "+" : "") + n.toLocaleString("ko-KR");
-                return [`${minute}분 · 골드 ${signed(a.gold - b.gold)} / 경험치 ${signed(a.xp - b.xp)} / CS ${signed(a.cs - b.cs)}`];
-              });
+              const { stages, swing } = describeLane(g.a, g.b);
+              const firstBlood = [g.a, g.b].find(player => player.firstBlood);
               return <li key={g.match.id}><Link href={`/group/main/match/${g.match.id}`} onClick={open}
                 className="block rounded py-2 text-sm hover:bg-surface-2">
-                <span className="block text-xs text-ink-subtle">{new Date(g.match.createdAt).toLocaleDateString("ko-KR", { timeZone: "Asia/Seoul" })} · {g.match.gameDuration}</span>
+                <span className="block text-xs text-ink-subtle">{new Date(g.match.createdAt).toLocaleString("ko-KR", { timeZone: "Asia/Seoul", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })} · {g.match.gameDuration}</span>
                 <strong>{winner.nickname}</strong> 팀 승리 · {winner.champion} vs {opponent.nickname}의 {opponent.champion}
-                {swings.length > 0 && <span className="mt-1 block text-xs text-ink-muted">
-                  {winner.nickname} 기준 맞라인 차이
-                  {swings.map(line => <span key={line} className="block">{line}</span>)}
-                </span>}
+                <span className="mt-2 block space-y-1 text-xs leading-relaxed text-ink-muted">
+                  {stages.map(({ minute, summary }) => <span key={minute} className="block">
+                    <strong className="text-ink">{minute}분 라인전</strong> · {summary}.
+                  </span>)}
+                  {swing && <span className="block">{swing}</span>}
+                  {firstBlood && <span className="block">첫 킬 · {firstBlood.nickname} ({firstBlood.champion})</span>}
+                  <span className="block">최종 KDA · {g.a.nickname} {g.a.kills}/{g.a.deaths}/{g.a.assists} · {g.b.nickname} {g.b.kills}/{g.b.deaths}/{g.b.assists}</span>
+                  <span className="block text-ink-tertiary">킬 이벤트 미수집 · 솔킬과 정글 개입은 확인 불가</span>
+                </span>
               </Link></li>;
             })}
           </ol>
@@ -192,6 +212,7 @@ function RivalryRow({ r, onOpen }: { r: Rivalry; onOpen: () => void }) {
         <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 pl-9 pr-9 text-[11px] text-ink-tertiary">
           <span>{r.lanes.length > 1 ? r.lanes.map((l) => `${LANE_LABEL[l.lane]} ${l.games}`).join(" · ") : `${LANE_LABEL[r.mainLane]} ${n}판`} · {r.confidence}</span>
           <MomentumDots r={r} count={5} />
+          <span>직전 맞대결 · {r.games.at(-1)?.aWin ? r.a.nickname : r.b.nickname} 팀 승리</span>
           {headline && <TitleChip t={headline} />}
         </div>
       </Link>

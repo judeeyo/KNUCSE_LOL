@@ -234,10 +234,29 @@ def attach_phase_stats(lock_info, match_data, game_id, full_game=None):
             return
         ids = {str((identity.get("player") or {}).get("puuid")): str(identity.get("participantId"))
                for identity in full.get("participantIdentities", []) if (identity.get("player") or {}).get("puuid")}
+        deaths = {}
+        has_events = any(isinstance(frame, dict) and isinstance(frame.get("events"), list) for frame in frames)
+        for frame in frames:
+            if not isinstance(frame, dict) or not isinstance(frame.get("events"), list):
+                continue
+            for event in frame["events"]:
+                if not isinstance(event, dict) or event.get("type") != "CHAMPION_KILL":
+                    continue
+                timestamp, victim, killer = (event.get(k) for k in ("timestamp", "victimId", "killerId"))
+                assists = event.get("assistingParticipantIds", [])
+                if not all(type(v) is int for v in (timestamp, victim, killer)) or not isinstance(assists, list):
+                    continue
+                death = {"timestamp": timestamp, "killer": killer, "assists": [v for v in assists if type(v) is int]}
+                position = event.get("position")
+                if isinstance(position, dict) and all(type(position.get(k)) is int for k in ("x", "y")):
+                    death["position"] = {k: position[k] for k in ("x", "y")}
+                deaths.setdefault(str(victim), []).append(death)
         for player in match_data.get("players", []):
             participant_id = ids.get(str(player.get("puuid")))
             if not participant_id:
                 continue
+            if has_events and participant_id.isdigit():
+                player["killTimeline"] = {"participantId": int(participant_id), "deaths": deaths.get(participant_id, [])}
             snapshots = {}
             for minute in (10, 15):
                 target = minute * 60000
@@ -357,7 +376,7 @@ def keep_unuploaded(match_data, known):
 # ─── 과거 경기 자동 동기화 ───
 
 def _synced_path():
-    return os.path.join(get_data_dir(), "synced_games_identity_v2.json")
+    return os.path.join(get_data_dir(), "synced_games_events_v3.json")
 
 
 def load_synced():
@@ -377,10 +396,10 @@ def save_synced(ids):
 
 def auto_sync_history(lock_info, force=False):
     """롤에 로그인한 계정의 과거 내전 중 아직 안 올린 것을 올린다. (올린 수, 건너뛴 수) 반환.
-    같은 계정은 HISTORY_SYNC_INTERVAL 마다 한 번만. 한 번 처리한 경기는 synced_games_identity_v2.json 에 기억한다."""
+    같은 계정은 HISTORY_SYNC_INTERVAL 마다 한 번만. 한 번 처리한 경기는 synced_games_events_v3.json 에 기억한다."""
     puuid = get_current_puuid(lock_info) or "unknown"
     cfg = load_config()
-    last = (cfg.get("history_synced_identity_v2_at") or {}).get(puuid, 0)
+    last = (cfg.get("history_synced_events_v3_at") or {}).get(puuid, 0)
     if not force and time.time() - last < HISTORY_SYNC_INTERVAL:
         return 0, 0
     if not get_upload_token():
@@ -417,7 +436,7 @@ def auto_sync_history(lock_info, force=False):
         save_synced(synced)
         log(f"  🔄 과거 경기 자동 동기화 완료: 올림 {uploaded}건, 멤버가 아니라 건너뜀 {skipped}건")
     cfg = load_config()
-    cfg.setdefault("history_synced_identity_v2_at", {})[puuid] = time.time()
+    cfg.setdefault("history_synced_events_v3_at", {})[puuid] = time.time()
     save_config(cfg)
     return uploaded, skipped
 

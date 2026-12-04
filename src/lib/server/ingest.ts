@@ -205,7 +205,7 @@ export async function ingestMatches(
         const p = matches[0];
         const [e] = keepRatingEvidence([old], [{ ...p, nickname: String(old.nickname) }]);
         const updated = { ...old };
-        for (const k of ["puuid", "riotGameName", "tagLine", "rankObservedAt", "rankSnapshot", "soloTier", "phaseStats", "phaseStatsVersion"] as const) {
+        for (const k of ["puuid", "riotGameName", "tagLine", "rankObservedAt", "rankSnapshot", "soloTier", "killTimeline", "phaseStats", "phaseStatsVersion"] as const) {
           if (e[k] !== undefined) updated[k] = e[k];
         }
         if (e.rankSnapshot && !e.rankSnapshot.soloTier) delete updated.soloTier;

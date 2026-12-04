@@ -103,6 +103,7 @@ export function keepRatingEvidence<T extends {
   soloTier?: string; rankObservedAt?: string;
   rankSnapshot?: import("./types").PlayerStat["rankSnapshot"];
   phaseStats?: import("./types").PlayerStat["phaseStats"];
+  killTimeline?: import("./types").KillTimeline;
   phaseStatsVersion?: number;
 }>(existing: Array<Record<string, unknown>>, incoming: T[]): T[] {
   return incoming.map((player) => {
@@ -117,6 +118,7 @@ export function keepRatingEvidence<T extends {
       merged.tagLine = previous.tagLine;
       merged.riotGameName ??= previous.riotGameName;
     }
+    merged.killTimeline ??= previous.killTimeline;
     if (previous.phaseStats || player.phaseStats) {
       merged.phaseStats = { ...previous.phaseStats, ...player.phaseStats };
       merged.phaseStatsVersion = 1;

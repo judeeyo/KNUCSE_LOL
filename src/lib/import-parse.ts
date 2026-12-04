@@ -7,7 +7,7 @@
 //  4. DB 내보내기           Supabase Table Editor 의 CSV / SQL 결과 JSON (matches 테이블 행 배열)
 //  5. naejeon.lol 수기 기록  [{team1_data, team2_data, played_at, duration}]
 //  6. 업로드 요청 본문       {match:{...}}
-import type { MatchSource } from "./types";
+import type { KillTimeline, MatchSource } from "./types";
 
 export interface IncomingPlayer {
   nickname: string;
@@ -42,6 +42,7 @@ export interface IncomingPlayer {
   soloTier?: string;
   rankObservedAt?: string;
   rankSnapshot?: { soloTier?: string; previousSoloTier?: string; flexTier?: string };
+  killTimeline?: KillTimeline;
   phaseStatsVersion?: number;
   phaseStats?: Partial<Record<"10" | "15", { timestamp: number; gold: number; xp: number; cs: number }>>;
   items?: number[];
@@ -174,6 +175,20 @@ function parsePlayer(p: Obj, index: number, total: number): IncomingPlayer {
     out.rankSnapshot = {};
     for (const key of ["soloTier", "previousSoloTier", "flexTier"] as const) {
       if (typeof rank[key] === "string") out.rankSnapshot[key] = rank[key].trim().slice(0, 40);
+    }
+  }
+  if (p.killTimeline && typeof p.killTimeline === "object") {
+    const { participantId, deaths } = p.killTimeline as KillTimeline;
+    const validId = (id: number) => Number.isInteger(id) && id >= 1 && id <= 10;
+    if (validId(participantId) && Array.isArray(deaths)) {
+      out.killTimeline = { participantId, deaths: deaths.slice(0, 500).flatMap(event => {
+        if (!event || !Number.isInteger(event.timestamp) || event.timestamp < 0 ||
+            !(event.killer === 0 || validId(event.killer)) || !Array.isArray(event.assists)) return [];
+        const { timestamp, killer, assists, position } = event;
+        const location = position && Number.isInteger(position.x) && Number.isInteger(position.y)
+          ? { x: position.x, y: position.y } : undefined;
+        return [{ timestamp, killer, assists: [...new Set(assists.filter(validId))], ...(location ? { position: location } : {}) }];
+      }) };
     }
   }
   if (p.phaseStats && typeof p.phaseStats === "object" && !Array.isArray(p.phaseStats)) {

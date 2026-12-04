@@ -55,6 +55,11 @@ export interface MissingStats {
   vision: boolean;
 }
 
+export interface KillTimeline {
+  participantId: number;
+  deaths: { timestamp: number; killer: number; assists: number[]; position?: { x: number; y: number } }[];
+}
+
 export interface PlayerStat {
   id: string;
   matchId: string;
@@ -95,6 +100,7 @@ export interface PlayerStat {
   soloTier?: string;
   rankObservedAt?: string;
   rankSnapshot?: { soloTier?: string; previousSoloTier?: string; flexTier?: string };
+  killTimeline?: KillTimeline;
   phaseStatsVersion?: number;
   phaseStats?: Partial<Record<"10" | "15", { timestamp: number; gold: number; xp: number; cs: number }>>;
   // 아이템·주문·룬 (수집기 새 버전부터)

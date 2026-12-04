@@ -9,7 +9,7 @@ import { getChampionSplashUrl } from "@/lib/champions";
 import { rememberListPosition } from "@/lib/list-position";
 import { LANE_LABEL } from "@/lib/profile";
 import {
-  buildFeatured, buildRivalries, FEATURED_GROUPS, rivalryHref, MOMENTUM_GAMES, type Rivalry, type RivalryTitle,
+  buildFeatured, buildRivalries, FEATURED_GROUPS, rivalryHref, MOMENTUM_GAMES, type Rivalry, type RivalryTitle, type RivalGame,
 } from "@/lib/rivalry";
 import type { Group, Lane, PlayerStat } from "@/lib/types";
 
@@ -62,6 +62,69 @@ function describeLane(a: PlayerStat, b: PlayerStat) {
   return { stages, swing };
 }
 
+function BattleCard({ game, onOpen }: { game: RivalGame; onOpen: () => void }) {
+  const { a, b, match } = game;
+  const blue = a.team === "blue" ? a : b;
+  const red = blue === a ? b : a;
+  const { stages, swing } = describeLane(blue, red);
+  const firstBlood = [blue, red].find(player => player.firstBlood);
+  const ids = new Map(match.players.flatMap(player =>
+    player.killTimeline ? [[player.killTimeline.participantId, player] as const] : []));
+  const timeline = stages.map(stage => ({
+    timestamp: Number(stage.minute) * 60000,
+    time: `${stage.minute}분`,
+    text: stage.summary + ".",
+  }));
+  for (const victim of [blue, red]) {
+    for (const event of victim.killTimeline?.deaths ?? []) {
+      if (event.timestamp > 900000) continue;
+      const killer = ids.get(event.killer);
+      const participants = [killer, ...event.assists.map(id => ids.get(id))];
+      const jungler = participants.find(player => player?.lane === "jungle");
+      const solo = killer === (victim === blue ? red : blue) && event.assists.length === 0;
+      const seconds = Math.floor(event.timestamp / 1000);
+      timeline.push({
+        timestamp: event.timestamp,
+        time: `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`,
+        text: `${killer ? killer.nickname + " → " : ""}${victim.nickname} 사망${solo ? " · 상대 탑 솔킬" : jungler ? ` · 정글 ${jungler.nickname} 킬 관여` : ""}`,
+      });
+    }
+  }
+
+  return <li className="overflow-hidden rounded-xl border border-hairline bg-surface-2">
+    <Link href={`/group/main/match/${match.id}`} onClick={onOpen} className="block hover:bg-surface-3/40">
+      <div className="relative grid grid-cols-[1fr_auto_1fr] items-center overflow-hidden border-b border-hairline bg-surface-1">
+        <SplashBg champion={blue.champion} side="left" />
+        <SplashBg champion={red.champion} side="right" />
+        {[blue, red].map((player, index) => <div key={player.nickname}
+          className={`relative row-start-1 flex min-w-0 flex-col items-center gap-1 px-2 py-4 text-center ${index === 0 ? "col-start-1" : "col-start-3"}`}>
+          <span className={`text-xs font-bold ${index === 0 ? "text-blue-300" : "text-red-300"}`}>
+            {index === 0 ? "블루팀" : "레드팀"}{player.win && " · 승리"}
+          </span>
+          <ChampionIcon name={player.champion} size={42} className="rounded-lg" />
+          <strong className="max-w-full break-words text-sm text-white">{player.nickname}</strong>
+          <span className="text-xs text-white/85">{player.champion} · {player.kills}/{player.deaths}/{player.assists}</span>
+        </div>)}
+        <span className="relative col-start-2 row-start-1 text-sm font-bold text-ink">VS</span>
+      </div>
+      <div className="space-y-2 p-4 text-sm leading-relaxed text-ink-muted">
+        <p className="text-xs text-ink-subtle">
+          {new Date(match.createdAt).toLocaleString("ko-KR", { timeZone: "Asia/Seoul", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })} · {match.gameDuration}
+        </p>
+        {firstBlood && <p>경기 첫 킬 · {firstBlood.nickname} ({firstBlood.champion})</p>}
+        {timeline.length > 0 && <ol className="space-y-2 border-l border-hairline pl-3">
+          {timeline.sort((x, y) => x.timestamp - y.timestamp).map(({ time, text }, index) =>
+            <li key={`${time}-${index}`} className="grid grid-cols-[3.5rem_1fr] gap-2">
+              <strong className="tabular-nums text-ink">{time}</strong><span>{text}</span>
+            </li>)}
+        </ol>}
+        {swing && <p className="rounded-md bg-surface-1 px-2 py-1.5">{swing}</p>}
+        {(!blue.killTimeline || !red.killTimeline) && <p className="text-xs text-ink-tertiary">킬 타임라인 미수집</p>}
+      </div>
+    </Link>
+  </li>;
+}
+
 /** 최근 맞대결을 점으로 (a 이기면 파랑, b 이기면 빨강, 오른쪽이 최신) */
 export function MomentumDots({ r, count = MOMENTUM_GAMES, size = "sm" }: { r: Rivalry; count?: number; size?: "sm" | "md" }) {
   const recent = r.games.slice(-count);
@@ -107,6 +170,13 @@ export function RivalryTab({ group }: { group: Group }) {
             <span className="text-[11px] text-ink-tertiary">탑 맞대결 {f.pairs.reduce((sum, r) => sum + r.games.length, 0)}경기</span>
           </div>
 
+          <h3 className="border-t border-hairline px-4 pt-3 text-base font-semibold">최근 전투록</h3>
+          <ol className="grid gap-3 px-4">
+            {f.pairs.flatMap(r => r.games)
+              .sort((a, b) => Date.parse(b.match.createdAt) - Date.parse(a.match.createdAt))
+              .slice(0, 3).map(game => <BattleCard key={game.match.id} game={game} onOpen={open} />)}
+          </ol>
+
           {/* 세 사람 순위 (일러스트 카드) */}
           <div className="grid gap-2 px-4 sm:grid-cols-3">
             {f.standings.map((s, i) => {
@@ -134,29 +204,6 @@ export function RivalryTab({ group }: { group: Group }) {
           <ul className="divide-y divide-hairline/60 border-t border-hairline">
             {f.pairs.map((r) => <RivalryRow key={r.key} r={r} onOpen={open} />)}
           </ul>
-          <h3 className="border-t border-hairline px-4 pt-3 text-sm font-semibold">최근 전투록</h3>
-          <ol className="divide-y divide-hairline/50 px-4">
-            {f.pairs.flatMap((r) => r.games).sort((a, b) => Date.parse(b.match.createdAt) - Date.parse(a.match.createdAt)).slice(0, 3).map((g) => {
-              const winner = g.aWin ? g.a : g.b;
-              const opponent = g.aWin ? g.b : g.a;
-              const { stages, swing } = describeLane(g.a, g.b);
-              const firstBlood = [g.a, g.b].find(player => player.firstBlood);
-              return <li key={g.match.id}><Link href={`/group/main/match/${g.match.id}`} onClick={open}
-                className="block rounded py-2 text-sm hover:bg-surface-2">
-                <span className="block text-xs text-ink-subtle">{new Date(g.match.createdAt).toLocaleString("ko-KR", { timeZone: "Asia/Seoul", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })} · {g.match.gameDuration}</span>
-                <strong>{winner.nickname}</strong> 팀 승리 · {winner.champion} vs {opponent.nickname}의 {opponent.champion}
-                <span className="mt-2 block space-y-1 text-xs leading-relaxed text-ink-muted">
-                  {stages.map(({ minute, summary }) => <span key={minute} className="block">
-                    <strong className="text-ink">{minute}분 라인전</strong> · {summary}.
-                  </span>)}
-                  {swing && <span className="block">{swing}</span>}
-                  {firstBlood && <span className="block">첫 킬 · {firstBlood.nickname} ({firstBlood.champion})</span>}
-                  <span className="block">최종 KDA · {g.a.nickname} {g.a.kills}/{g.a.deaths}/{g.a.assists} · {g.b.nickname} {g.b.kills}/{g.b.deaths}/{g.b.assists}</span>
-                  <span className="block text-ink-tertiary">킬 이벤트 미수집 · 솔킬과 정글 개입은 확인 불가</span>
-                </span>
-              </Link></li>;
-            })}
-          </ol>
         </Card>
       ))}
 

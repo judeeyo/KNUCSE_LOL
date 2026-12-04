@@ -486,6 +486,21 @@ class RatingExtensionTests(unittest.TestCase):
         self.assertNotIn("15", match["players"][0]["phaseStats"])
         self.assertNotIn("phaseStats", match["players"][1])
 
+    def test_early_kill_events_keep_victim_mapping_and_assists(self):
+        from unittest.mock import patch
+        match = {"players": [{"puuid": "p"}]}
+        game = {"participantIdentities": [{"participantId": 1, "player": {"puuid": "p"}}]}
+        timeline = {"frames": [{"events": [
+            {"type": "CHAMPION_KILL", "timestamp": 305000, "victimId": 1, "killerId": 6,
+             "assistingParticipantIds": [7], "position": {"x": 606, "y": 2323}},
+            {"type": "WARD_PLACED", "timestamp": 10000},
+        ]}]}
+        with patch.object(collector, "lcu_request", return_value=timeline):
+            collector.attach_phase_stats({}, match, 1, game)
+        self.assertEqual(match["players"][0]["killTimeline"], {"participantId": 1, "deaths": [
+            {"timestamp": 305000, "killer": 6, "assists": [7], "position": {"x": 606, "y": 2323}},
+        ]})
+
     def test_account_lookup_restores_tag_when_eog_only_has_summoner_id(self):
         from unittest.mock import patch
         match = {"players": [{"nickname": "alias", "_summonerId": 7}]}

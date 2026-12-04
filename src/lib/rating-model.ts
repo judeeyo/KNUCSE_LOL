@@ -51,6 +51,25 @@ function performance(me: PlayerStat, opponent: PlayerStat): number | null {
   return values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : null;
 }
 
+/** 경기 전 점수에는 이미 종료된 경기의 맞라인 기록만 전달한다. */
+export function phasePerformance(me: PlayerStat, opponent: PlayerStat): number | null {
+  const stages = (["10", "15"] as const).flatMap(minute => {
+    const a = me.phaseStats?.[minute];
+    const b = opponent.phaseStats?.[minute];
+    const target = Number(minute) * 60_000;
+    if (!a || !b || a.timestamp !== b.timestamp || Math.abs(a.timestamp - target) > 1500) return [];
+    if (![a.gold, b.gold, a.xp, b.xp, a.cs, b.cs].every(Number.isFinite) ||
+        Math.min(a.gold, b.gold, a.xp, b.xp) <= 0 || Math.min(a.cs, b.cs) < 0) return [];
+    const differences = [
+      Math.tanh((a.gold - b.gold) / 1000),
+      Math.tanh((a.xp - b.xp) / 1200),
+    ];
+    if (me.lane !== "support") differences.push(Math.tanh((a.cs - b.cs) / 25));
+    return [differences.reduce((sum, delta) => sum + delta, 0) / differences.length];
+  });
+  return stages.length ? stages.reduce((sum, delta) => sum + delta, 0) / stages.length : null;
+}
+
 export function tierEvidence(group: Group, nickname: string, asOf: number, allowManual: boolean) {
   type Observation = { tier?: string; priority: number; source: string; precision: number; date: number };
   const accounts = new Map<string, Observation>();
@@ -83,7 +102,7 @@ export function tierEvidence(group: Group, nickname: string, asOf: number, allow
 
 /** 티어 사전정보 + 상대 포지션 대비 작은 기여도 보정 + 팀 승패의 정규화 로지스틱 추정. */
 export function estimateRatings(group: Group, options: {
-  asOf?: number; allowManual?: boolean; config?: RatingConfig;
+  asOf?: number; allowManual?: boolean; config?: RatingConfig; includePhase?: boolean;
 } = {}): RatingEstimate[] {
   const asOf = options.asOf ?? Date.now();
   const config = options.config ?? DEFAULT_RATING_CONFIG;
@@ -93,6 +112,8 @@ export function estimateRatings(group: Group, options: {
   const counts = names.map(() => 0);
   const contribution = names.map(() => 0);
   const mass = names.map(() => 0);
+  const phaseSum = names.map(() => 0);
+  const phaseMass = names.map(() => 0);
   const rows = matches.map((match) => {
     const age = Math.max(0, (asOf - Date.parse(match.createdAt)) / DAY);
     const weight = Math.pow(0.5, age / config.halfLifeDays);
@@ -106,6 +127,11 @@ export function estimateRatings(group: Group, options: {
       if (p.lane && opponents.length === 1 && teammates.length === 1) {
         const value = performance(p, opponents[0]);
         if (value !== null) { contribution[index] += value * weight; mass[index] += weight; }
+        const phase = options.includePhase ? phasePerformance(p, opponents[0]) : null;
+        if (phase !== null) {
+          phaseSum[index] += phase * weight;
+          phaseMass[index] += weight;
+        }
       }
     }
     return { x, weight, y: Number(match.players.find((p) => p.team === "blue")!.win) };
@@ -113,7 +139,7 @@ export function estimateRatings(group: Group, options: {
   const evidence = names.map((name) => tierEvidence(group, name, asOf, options.allowManual ?? true));
   const baselines = evidence.map((entry) => parseTierScore(entry.tier) ?? 5);
   // 종료 지표만으로 캐리의 인과관계를 알 수 없어 최대 0.5점으로 제한한다.
-  const performanceDeltas = mass.map((weight, i) => weight ? 0.5 * contribution[i] / (weight + 12) : 0);
+  const performanceDeltas = mass.map((weight, i) => 0.5 * contribution[i] / (weight + 12) + (0.5 * phaseSum[i]) / (phaseMass[i] + 12));
   const centers = baselines.map((value, i) => value + performanceDeltas[i]);
   const precision = evidence.map((entry) => entry.precision * config.regularization);
   const ratings = [...centers];

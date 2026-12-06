@@ -1,9 +1,10 @@
+import { topPlayerColor } from "@/lib/top-player-color";
 import { gameMetrics, METRICS, type Rivalry } from "@/lib/rivalry";
 
-const styles = { a: "#60a5fa", b: "#fb7185" };
 const sides = ["a", "b"] as const;
 
 export function MatchupRadar({ pair }: { pair: Rivalry }) {
+  const styles = { a: topPlayerColor(pair.a.nickname), b: topPlayerColor(pair.b.nickname) };
   const games = pair.games.map(({ match, a, b }) => ({
     match, a: gameMetrics(match, a), b: gameMetrics(match, b),
   }));
@@ -80,14 +81,14 @@ export function LaneNotes({ pair }: { pair: Rivalry }) {
           {frames.length ? <dl className="mt-1">{([["gold","골드","G"],["xp","경험치","XP"],["cs","CS","개"]] as const).map(([key,label,unit]) => {
             const delta = frames.reduce((sum,f) => sum+f.left[key]-f.right[key],0)/frames.length;
             return <div key={key} className="flex flex-wrap justify-between gap-x-2 border-t border-hairline py-1.5 text-xs"><dt>{label}</dt>
-              <dd className="font-semibold">{delta === 0 ? "동률" : `${delta > 0 ? pair.a.nickname : pair.b.nickname} ${Math.abs(delta).toLocaleString("ko-KR",{maximumFractionDigits:1})}${unit} 우세`}</dd></div>;
+              <dd style={{ color: delta ? topPlayerColor((delta > 0 ? pair.a : pair.b).nickname) : undefined }} className="font-semibold">{delta === 0 ? "동률" : `${delta > 0 ? pair.a.nickname : pair.b.nickname} ${Math.abs(delta).toLocaleString("ko-KR",{maximumFractionDigits:1})}${unit} 우세`}</dd></div>;
           })}</dl> : <p className="mt-2 text-xs text-ink-subtle">두 선수의 구간 기록을 기다리고 있습니다.</p>}
         </div>;
       })}
     </div>
     {sides.map(side => {
       const tip = pair[side].tips.find(t => t.kind === "oppChamp" || t.kind === "myChamp" || t.kind === "pick");
-      return tip && <p key={side} className="mt-2 text-sm text-ink-muted"><strong>{pair[side].nickname}의 픽 참고</strong> · {tip.text}</p>;
+      return tip && <p key={side} className="mt-2 text-sm text-ink-muted"><strong style={{ color: topPlayerColor(pair[side].nickname) }}>{pair[side].nickname}의 픽 참고</strong> · {tip.text}</p>;
     })}
   </section>;
 }

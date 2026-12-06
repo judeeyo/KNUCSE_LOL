@@ -1,5 +1,6 @@
 "use client";
 
+import { topPlayerColor } from "@/lib/top-player-color";
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import { FlaskConical, Swords, Crown } from "lucide-react";
@@ -75,14 +76,14 @@ export function RivalryTab({ group }: { group: Group }) {
           <div className="mx-4 border-l-2 border-mvp pl-3">
             <h3 className="text-xs font-bold text-mvp">오늘의 관전 포인트</h3>
             <p className="mt-1 text-lg font-bold text-ink">
-              {f.standings.filter(s => s.games && s.winRate === f.standings[0].winRate).map(s => s.nickname).join(" · ")}
+              {f.standings.filter(s => s.games && s.winRate === f.standings[0].winRate).map((s, i) => <span key={s.nickname} style={{ color: topPlayerColor(s.nickname) }}>{i > 0 && " · "}{s.nickname}</span>)}
               {f.standings[1]?.winRate === f.standings[0].winRate ? " 공동 선두" : " 선두"}
             </p>
             {(() => {
               const latest = f.pairs.reduce((a, b) => a.lastPlayedAt > b.lastPlayedAt ? a : b).games.at(-1);
               if (!latest) return null;
               const [winner, opponent] = latest.aWin ? [latest.a, latest.b] : [latest.b, latest.a];
-              return <p className="mt-1 text-sm text-ink-muted">최근 탑 맞대결은 {winner.nickname}({winner.champion}) 팀의 승리. 맞상대는 {opponent.nickname}({opponent.champion})였습니다.</p>;
+              return <p className="mt-1 text-sm text-ink-muted">최근 탑 맞대결은 <strong style={{ color: topPlayerColor(winner.nickname) }}>{winner.nickname}</strong>({winner.champion}) 팀의 승리. 맞상대는 <strong style={{ color: topPlayerColor(opponent.nickname) }}>{opponent.nickname}</strong>({opponent.champion})였습니다.</p>;
             })()}
           </div>
 
@@ -99,7 +100,7 @@ export function RivalryTab({ group }: { group: Group }) {
                     <div className="flex items-center gap-1 text-[11px] text-ink-subtle">
                       {i === 0 && <Crown size={11} className="text-mvp" />}{s.games ? (1 + f.standings.filter((p) => p.games && p.winRate > s.winRate).length) + "위" : "전적 없음"}{s.mainChampion && <span className="truncate">· {s.mainChampion}</span>}
                     </div>
-                    <div className="truncate text-sm font-bold text-ink">{s.nickname}</div>
+                    <div style={{ color: topPlayerColor(s.nickname) }} className="truncate text-sm font-bold">{s.nickname}</div>
                     <div className="text-[11px] text-ink-subtle tabular-nums">
                       {s.wins}승 {s.games - s.wins}패 <span className={s.winRate >= 55 ? "text-win" : s.winRate <= 45 ? "text-lose" : ""}>{s.winRate.toFixed(0)}%</span>
                     </div>

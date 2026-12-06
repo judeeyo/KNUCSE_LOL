@@ -1,5 +1,6 @@
 "use client";
 
+import { topPlayerColor } from "@/lib/top-player-color";
 import { useState } from "react";
 import Link from "next/link";
 import { MatchupRadar, LaneNotes } from "./top-matchup-stats";
@@ -33,7 +34,7 @@ function leading(blue: PlayerStat, red: PlayerStat, left: number | undefined, ri
   if (left === undefined || right === undefined) return <span className="text-ink-subtle">미수집</span>;
   if (left === right) return <span className="text-ink-subtle">동률</span>;
   const isBlue = left > right;
-  return <span className={isBlue ? "text-blue-300" : "text-red-300"}>
+  return <span style={{ color: topPlayerColor((isBlue ? blue : red).nickname) }}>
     {isBlue ? blue.nickname : red.nickname} <strong>+{number.format(Math.abs(left - right))}{unit && ` ${unit}`}</strong> 우세
   </span>;
 }
@@ -139,8 +140,8 @@ function SoloLog({ report }: { report: ReturnType<typeof soloReport> }) {
           <time className="w-10 shrink-0 text-sm font-bold tabular-nums text-ink">{clock(timestamp)}</time>
           <ChampionIcon name={killer.champion} size={28} className="rounded" />
           <span className="min-w-0 break-words">
-            <strong className={killer.team === "blue" ? "text-blue-300" : "text-red-300"}>{killer.nickname} 솔킬</strong>
-            <span className="block text-xs text-ink-muted">상대 {victim.nickname} · {victim.champion}</span>
+            <strong style={{ color: topPlayerColor(killer.nickname) }}>{killer.nickname} 솔킬</strong>
+            <span className="block text-xs text-ink-muted">상대 <span style={{ color: topPlayerColor(victim.nickname) }}>{victim.nickname}</span> · {victim.champion}</span>
           </span>
         </li>)}
     </ol>}
@@ -181,7 +182,7 @@ function BattleDetails({ game, report, onOpen, title }: { game: RivalGame; repor
           {index === 0 ? "블루팀" : "레드팀"}{player.win && " · 승리"}
         </span>
         <ChampionIcon name={player.champion} size={42} className="rounded-lg" />
-        <strong className="max-w-full break-words text-sm text-white">{player.nickname}</strong>
+        <strong className="max-w-full break-words text-sm" style={{ color: topPlayerColor(player.nickname) }}>{player.nickname}</strong>
         <span className="text-xs text-white/85">{player.champion} · {player.kills}/{player.deaths}/{player.assists}</span>
       </div>)}
       <span className="relative col-start-2 row-start-1 text-sm font-bold text-ink">VS</span>
@@ -205,7 +206,7 @@ function BattleDetails({ game, report, onOpen, title }: { game: RivalGame; repor
         })}
       </div>
       {goldSwing !== undefined && goldSwing !== 0 && <p className="rounded-lg bg-surface-1 p-2 text-xs">
-        10~15분 상대 대비 골드 격차가 <strong className={goldSwing > 0 ? "text-blue-300" : "text-red-300"}>
+        10~15분 상대 대비 골드 격차가 <strong style={{ color: topPlayerColor((goldSwing > 0 ? blue : red).nickname) }}>
           {goldSwing > 0 ? blue.nickname : red.nickname} 쪽으로 {score(Math.abs(goldSwing), "G")}
         </strong> 움직였습니다.
       </p>}
@@ -244,7 +245,7 @@ function PairReview({ pair, onOpen }: { pair: Rivalry; onOpen: () => void }) {
               className="flex w-full cursor-pointer items-center justify-between gap-2 px-3 py-3 text-left hover:bg-surface-2">
               <span className="min-w-0">
                 <span className="block text-xs text-ink-subtle">{gameLabel(game)} · {game.a.champion} vs {game.b.champion}</span>
-                <strong className="text-sm text-ink">{winner.nickname} 팀 승리</strong>
+                <strong className="text-sm" style={{ color: topPlayerColor(winner.nickname) }}>{winner.nickname} 팀 승리</strong>
                 <span className="ml-2 text-xs text-ink-muted">{report.label}</span>
               </span>
               <span aria-hidden="true" className="text-primary">{expanded ? "−" : "+"}</span>
@@ -265,13 +266,14 @@ export function TopBattleReview({ pairs, onOpen }: { pairs: Rivalry[]; onOpen: (
       const expanded = pairKey === pair.key;
       return <div key={pair.key} className="overflow-hidden rounded-lg border border-hairline">
         <button type="button" aria-expanded={expanded} onClick={() => setPairKey(expanded ? null : pair.key)}
-          className="grid w-full cursor-pointer grid-cols-[1fr_auto_1fr] items-center gap-x-2 bg-gradient-to-r from-blue-950 via-slate-950 to-red-950 px-3 py-3 text-white hover:brightness-125">
-          <strong className="flex min-w-0 flex-wrap items-center justify-end gap-2 break-all text-sm">
+          style={{ backgroundImage: `linear-gradient(90deg, ${topPlayerColor(pair.a.nickname)}30, transparent 50%, ${topPlayerColor(pair.b.nickname)}30)` }}
+          className="grid w-full cursor-pointer grid-cols-[1fr_auto_1fr] items-center gap-x-2 bg-slate-950 px-3 py-3 text-white hover:brightness-125">
+          <strong style={{ color: topPlayerColor(pair.a.nickname) }} className="flex min-w-0 flex-wrap items-center justify-end gap-2 break-all text-sm">
             {pair.a.mainChampion && <ChampionIcon name={pair.a.mainChampion} size={28} />}{pair.a.nickname}
           </strong>
           <span className="text-center"><span className="block text-[10px] font-bold tracking-widest text-slate-300">VS</span>
             <span className="font-bold tabular-nums">{pair.a.wins} : {pair.b.wins}</span></span>
-          <strong className="flex min-w-0 flex-wrap items-center gap-2 break-all text-sm">{pair.b.nickname}
+          <strong style={{ color: topPlayerColor(pair.b.nickname) }} className="flex min-w-0 flex-wrap items-center gap-2 break-all text-sm">{pair.b.nickname}
             {pair.b.mainChampion && <ChampionIcon name={pair.b.mainChampion} size={28} />}</strong>
           <span className="col-span-3 mt-1 text-xs text-slate-300">{pair.games.length}경기 · {expanded ? "대진 접기 ▴" : "대진 펼치기 ▾"}</span>
         </button>

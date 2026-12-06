@@ -18,6 +18,7 @@
   --install-autostart / --uninstall-autostart   Windows 로그인 시 자동 실행 등록/해제
 """
 
+import copy
 import json
 import time
 import os
@@ -37,6 +38,7 @@ SERVER_URL = "https://your-site.vercel.app"  # 사이트에서 내려받으면 �
 # 업로드 토큰(서버의 UPLOAD_SECRET)은 이 파일에 넣지 않는다.
 # 처음 실행할 때 한 번 입력하면 이 PC의 설정 파일(collector_config.json)에만 저장된다.
 APP_NAME = "naejeon-collector"
+COLLECTOR_VERSION = 3
 # 관리 화면의 "토큰 포함 수집기"로 내려받으면 업로드 토큰이 여기 채워진다 (공개 다운로드에는 비어 있음)
 EMBEDDED_UPLOAD_TOKEN = ""
 # 다른 사람들과 한 5대5 커스텀이 올라가지 않도록: 10명 중 이만큼 이상이 사이트에 등록된 멤버일 때만 업로드
@@ -148,19 +150,48 @@ def _write_json_atomic(path, data):
     os.replace(tmp, path)
 
 
+_backup_lock = threading.Lock()
+
+
+def _timeline_frames(timeline):
+    if isinstance(timeline, dict):
+        timeline = timeline.get("frames")
+    return timeline if isinstance(timeline, list) else []
+
+
+def _timeline_size(timeline):
+    frames = [frame for frame in _timeline_frames(timeline) if isinstance(frame, dict)]
+    return len(frames), sum(len(frame["events"]) for frame in frames if isinstance(frame.get("events"), list))
+
+
 def save_backup(match_data, raw=None, source="collector"):
-    """서버 전송 전에 경기 원본을 로컬에 저장. 저장된 경로를 반환.
-    파일 내용은 사이트의 '기록 관리 > 가져오기'에 그대로 넣을 수 있는 형식이다."""
+    """경기 스탯과 게임별 원본 응답을 PC에 보존한다. 원본은 서버로 전송하지 않는다."""
+    path = os.path.join(backups_dir(), _match_file_name(match_data))
     record = dict(match_data)
     record["_backup"] = {
         "savedAt": datetime.now().isoformat(timespec="seconds"),
         "source": source,
-        "collectorVersion": 2,
+        "collectorVersion": COLLECTOR_VERSION,
     }
-    if raw is not None:
-        record["_raw"] = raw  # LCU 원본 응답 (나중에 필드를 더 뽑아야 할 때 대비)
-    path = os.path.join(backups_dir(), _match_file_name(match_data))
-    _write_json_atomic(path, record)
+    with _backup_lock:
+        previous = {}
+        try:
+            with open(path, encoding="utf-8") as f:
+                previous = json.load(f)
+        except (OSError, ValueError):
+            pass
+        previous = previous if isinstance(previous, dict) else {}
+        responses = dict(previous.get("_rawResponses") or {})
+        if previous.get("_raw") is not None:
+            old_source = (previous.get("_backup") or {}).get("source")
+            key = "matchHistory" if old_source == "history" else "endOfGame"
+            responses.setdefault(key, previous["_raw"])
+        for key, response in (raw or {}).items():
+            if response is not None and (key != "timeline" or _timeline_size(response) >= _timeline_size(responses.get(key))):
+                responses[key] = response
+        if responses:
+            record["_rawResponses"] = responses
+        _write_json_atomic(path, record)
     return path
 
 
@@ -219,18 +250,18 @@ def tier_text(entry, tier_field="tier", division_field="division"):
     return f"{tier} {division}" if division and tier not in ("마스터", "그랜드마스터", "챌린저") else tier
 
 
-def attach_phase_stats(lock_info, match_data, game_id, full_game=None):
+def attach_phase_stats(lock_info, match_data, game_id, full_game=None, raw=None):
     """10/15분 프레임을 확보한 경우에만 저장. 짧은 경기/404/매핑 실패는 미수집 유지."""
     if lock_info is None or not game_id or not str(game_id).isdigit():
         return
     try:
         full = full_game or get_full_game(lock_info, game_id)
         timeline = lcu_request(lock_info, f"/lol-match-history/v1/game-timelines/{game_id}")
-        if not isinstance(full, dict) or not timeline:
-            log("  구간 지표 미수집: 경기 상세 또는 타임라인 응답 없음")
-            return
-        frames = timeline.get("frames", []) if isinstance(timeline, dict) else timeline
-        if not isinstance(frames, list):
+        if raw is not None and isinstance(timeline, (dict, list)) and timeline:
+            raw["timeline"] = timeline
+        frames = _timeline_frames(timeline)
+        if not isinstance(full, dict) or not frames:
+            log(f"  경기 {game_id} 타임라인 미수집: 상세 또는 프레임 응답 없음")
             return
         ids = {str((identity.get("player") or {}).get("puuid")): str(identity.get("participantId"))
                for identity in full.get("participantIdentities", []) if (identity.get("player") or {}).get("puuid")}
@@ -255,8 +286,10 @@ def attach_phase_stats(lock_info, match_data, game_id, full_game=None):
             participant_id = ids.get(str(player.get("puuid")))
             if not participant_id:
                 continue
-            if has_events and participant_id.isdigit():
-                player["killTimeline"] = {"participantId": int(participant_id), "deaths": deaths.get(participant_id, [])}
+            if has_events and participant_id.isdigit() and 1 <= int(participant_id) <= 10:
+                events = deaths.get(participant_id, [])
+                if len(events) >= len((player.get("killTimeline") or {}).get("deaths", [])):
+                    player["killTimeline"] = {"participantId": int(participant_id), "deaths": events}
             snapshots = {}
             for minute in (10, 15):
                 target = minute * 60000
@@ -274,12 +307,30 @@ def attach_phase_stats(lock_info, match_data, game_id, full_game=None):
                 snapshots[str(minute)] = {"timestamp": frame["timestamp"], "gold": stats["totalGold"],
                                           "xp": stats["xp"], "cs": stats["minionsKilled"] + stats["jungleMinionsKilled"]}
             if snapshots:
-                player["phaseStats"] = snapshots
+                player.setdefault("phaseStats", {}).update(snapshots)
                 player["phaseStatsVersion"] = 1
         counts = [sum(key in (p.get("phaseStats") or {}) for p in match_data["players"]) for key in ("10", "15")]
-        log(f"  구간 지표 수집: 10분 {counts[0]}명, 15분 {counts[1]}명")
+        kill_count = sum(len((p.get("killTimeline") or {}).get("deaths", [])) for p in match_data["players"])
+        log(f"  경기 {game_id} 타임라인 수집: {len(frames)}프레임, 킬 {kill_count}건, 10분 {counts[0]}명, 15분 {counts[1]}명")
     except Exception as error:
         log(f"  구간 지표 미수집: {type(error).__name__}")
+
+
+def has_complete_timeline(match_data):
+    players = match_data.get("players", [])
+    try:
+        minutes, seconds = map(int, match_data["gameDuration"].split(":"))
+    except (KeyError, ValueError):
+        return False
+    checkpoints = [str(minute) for minute in (10, 15) if minutes * 60 + seconds >= minute * 60]
+    if len(players) != 10:
+        return False
+    participant_ids = {(p.get("killTimeline") or {}).get("participantId") for p in players}
+    return participant_ids == set(range(1, 11)) and all(
+        len(p["killTimeline"]["deaths"]) >= p.get("deaths", 0)
+        and all(minute in p.get("phaseStats", {}) for minute in checkpoints)
+        for p in players
+    )
 
 
 def riot_identity(record):
@@ -376,7 +427,7 @@ def keep_unuploaded(match_data, known):
 # ─── 과거 경기 자동 동기화 ───
 
 def _synced_path():
-    return os.path.join(get_data_dir(), "synced_games_events_v3.json")
+    return os.path.join(get_data_dir(), "synced_games_events_v4.json")
 
 
 def load_synced():
@@ -396,10 +447,12 @@ def save_synced(ids):
 
 def auto_sync_history(lock_info, force=False):
     """롤에 로그인한 계정의 과거 내전 중 아직 안 올린 것을 올린다. (올린 수, 건너뛴 수) 반환.
-    같은 계정은 HISTORY_SYNC_INTERVAL 마다 한 번만. 한 번 처리한 경기는 synced_games_events_v3.json 에 기억한다."""
-    puuid = get_current_puuid(lock_info) or "unknown"
+    같은 계정은 HISTORY_SYNC_INTERVAL 마다 한 번만. 한 번 처리한 경기는 synced_games_events_v4.json 에 기억한다."""
+    puuid = get_current_puuid(lock_info)
+    if not puuid:
+        return 0, 0
     cfg = load_config()
-    last = (cfg.get("history_synced_events_v3_at") or {}).get(puuid, 0)
+    last = (cfg.get("history_synced_events_v4_at") or {}).get(puuid, 0)
     if not force and time.time() - last < HISTORY_SYNC_INTERVAL:
         return 0, 0
     if not get_upload_token():
@@ -427,7 +480,7 @@ def auto_sync_history(lock_info, force=False):
                 continue
             match_data["refreshEvidence"] = True
             status, result = deliver(match_data, source="history", raw=raw)
-            if status in ("ok", "rejected"):
+            if status == "rejected" or (status == "ok" and has_complete_timeline(match_data)):
                 synced.add(str(g.get("gameId")))
             if status == "ok":
                 uploaded += 1
@@ -436,7 +489,7 @@ def auto_sync_history(lock_info, force=False):
         save_synced(synced)
         log(f"  🔄 과거 경기 자동 동기화 완료: 올림 {uploaded}건, 멤버가 아니라 건너뜀 {skipped}건")
     cfg = load_config()
-    cfg.setdefault("history_synced_events_v3_at", {})[puuid] = time.time()
+    cfg.setdefault("history_synced_events_v4_at", {})[puuid] = time.time()
     save_config(cfg)
     return uploaded, skipped
 
@@ -542,14 +595,18 @@ def uninstall_autostart():
         pass
 
 
-def is_autostart_installed():
+def get_autostart_command():
     try:
         import winreg
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, _RUN_KEY, 0, winreg.KEY_READ) as key:
             value, _ = winreg.QueryValueEx(key, AUTOSTART_VALUE_NAME)
-            return bool(value)
-    except Exception:
-        return False
+            return value
+    except (ImportError, OSError):
+        return None
+
+
+def is_autostart_installed():
+    return bool(get_autostart_command())
 
 
 _instance_socket = None
@@ -696,7 +753,10 @@ def is_custom_game(lock_info):
     session = lcu_request(lock_info, "/lol-gameflow/v1/session")
     if not session:
         return None
-    game_data = session.get("gameData", {})
+    return custom_game_data(session.get("gameData") or {})
+
+
+def custom_game_data(game_data):
     if game_data.get("isCustomGame"):
         return True
     queue = game_data.get("queue", {})
@@ -705,6 +765,33 @@ def is_custom_game(lock_info):
     if queue.get("id") is not None:
         return False
     return None
+
+
+def collect_live_snapshot(lock_info, capture):
+    """동일 커스텀 경기의 분 단위 스냅샷과 최신 누적 이벤트를 메모리에 보관."""
+    if capture is None:
+        session = lcu_request(lock_info, "/lol-gameflow/v1/session") or {}
+        game_data = session.get("gameData") or {}
+        if not game_data.get("gameId") or custom_game_data(game_data) is not True:
+            return None
+        capture = {"gameId": str(game_data["gameId"]), "minuteSamples": {}}
+    try:
+        url = "https://127.0.0.1:2999/liveclientdata/allgamedata"
+        with urllib.request.urlopen(url, timeout=2, context=ssl_ctx) as response:
+            data = json.load(response)
+    except (OSError, ValueError):
+        return capture
+    if not isinstance(data, dict):
+        return capture
+    game_time = (data.get("gameData") or {}).get("gameTime")
+    if not isinstance(game_time, (int, float)) or not 0 <= game_time <= 86400:
+        return capture
+    previous = capture.get("latest", {})
+    if game_time < (previous.get("gameData") or {}).get("gameTime", -1):
+        return capture
+    capture["minuteSamples"].setdefault(str(int(game_time // 60)), data)
+    capture["latest"] = data
+    return capture
 
 
 # ─── 챔피언 ID → 이름 매핑 (Data Dragon) ───
@@ -986,13 +1073,14 @@ def print_match_summary(match_data):
     log(f"  {'🔴 승' if not blue_win else '🔴 패'}: {', '.join(p['nickname'] for p in red)}")
 
 
-def enrich_from_history(lock_info, match_data, game_id):
+def enrich_from_history(lock_info, match_data, game_id, raw):
     """EOG에 없거나 불확실한 정보(포지션, 포탑딜, 선취점, 멀티킬)를
     매치 히스토리 상세로 보강. 게임 직후라 히스토리에 아직 없을 수
     있음 — 실패해도 무시 (서버가 폴백 처리)"""
     full = get_full_game(lock_info, game_id)
     if not full:
         return False
+    raw["matchHistory"] = full
     bans = extract_bans(full)
     if bans:
         match_data["bans"] = bans
@@ -1046,11 +1134,11 @@ def enrich_from_history(lock_info, match_data, game_id):
         if extra["largestMultiKill"]:
             mp["largestMultiKill"] = extra["largestMultiKill"]
         mp.update({k: v for k, v in extra["loadout"].items() if v})
-    attach_phase_stats(lock_info, match_data, game_id, full)
-    return True
+    attach_phase_stats(lock_info, match_data, game_id, full, raw)
+    return has_complete_timeline(match_data)
 
 
-def handle_end_of_game(lock_info, last_game_id):
+def handle_end_of_game(lock_info, last_game_id, live_capture=None):
     """게임 종료 처리. 처리한 game_id를 반환 (처리 실패/스킵 시 last_game_id 그대로)"""
     # EOG 데이터가 준비될 때까지 재시도
     eog = None
@@ -1103,9 +1191,13 @@ def handle_end_of_game(lock_info, last_game_id):
 
     # 포지션·포탑딜·선취점·멀티킬·아이템·룬·오브젝트 보강.
     # 게임 직후에는 매치 상세가 아직 없을 수 있어, 없으면 잠시 뒤 다시 받아 같은 경기로 갱신 업로드한다
+    raw = {"endOfGame": eog}
+    if live_capture and live_capture.get("gameId") == str(game_id) and live_capture.get("latest"):
+        raw["liveGame"] = live_capture
     try:
-        enriched = enrich_from_history(lock_info, match_data, game_id)
-    except Exception:
+        enriched = enrich_from_history(lock_info, match_data, game_id, raw)
+    except Exception as error:
+        log(f"  경기 {game_id} 상세 보강 실패: {type(error).__name__}")
         enriched = False
     if not enriched and game_id:
         _pending_enrich[game_id] = {"match": match_data, "tries": 0, "next": time.time() + ENRICH_RETRY_INTERVAL}
@@ -1124,7 +1216,7 @@ def handle_end_of_game(lock_info, last_game_id):
 
     # 로컬 백업 → 업로드 (실패해도 백업과 전송 대기열에 남는다)
     log("  💾 로컬 백업 후 서버에 업로드 중...")
-    status, result = deliver(match_data, source="collector", raw=eog)
+    status, result = deliver(match_data, source="collector", raw=raw)
     log("  " + describe_upload(status, result))
 
     return game_id
@@ -1144,18 +1236,28 @@ def process_pending_enrich(lock_info):
             continue
         item["tries"] += 1
         item["next"] = now + ENRICH_RETRY_INTERVAL
+        match_data = item["match"]
+        previous = copy.deepcopy(match_data)
+        raw = {}
         try:
-            ok = enrich_from_history(lock_info, item["match"], game_id)
-        except Exception:
-            ok = False
-        if ok:
+            complete = enrich_from_history(lock_info, match_data, game_id, raw)
+        except Exception as error:
+            log(f"  경기 {game_id} 상세 보강 실패: {type(error).__name__}")
+            complete = False
+        if match_data != previous:
+            attach_solo_tiers(lock_info, match_data)
+            status, result = deliver(match_data, source="collector", raw=raw)
+            log(f"  경기 {game_id} 보강 자료 재전송: " + describe_upload(status, result))
+        elif raw:
+            try:
+                save_backup(match_data, raw=raw)
+            except OSError as error:
+                log(f"  로컬 백업 저장 실패: {error}")
+        if complete:
             del _pending_enrich[game_id]
-            attach_solo_tiers(lock_info, item["match"])
-            status, result = deliver(item["match"], source="collector")
-            log(f"  🧩 경기 {game_id} 상세(아이템·룬·오브젝트) 보강 후 다시 업로드: " + describe_upload(status, result))
         elif item["tries"] >= ENRICH_MAX_TRIES:
             del _pending_enrich[game_id]
-            log(f"  ℹ️  경기 {game_id} 상세 보강 포기 (매치 기록에 아직 없음) — 기본 기록은 이미 올라가 있음")
+            log(f"  경기 {game_id} 타임라인 일부 미수집 — 다음 과거 경기 동기화에서 재조회")
 
 
 PHASE_NAMES = {
@@ -1177,8 +1279,9 @@ def realtime_loop(stop_event, set_status):
     last_game_id = None
     was_in_game = False
     client_found = False
+    live_capture = None
     last_phase = "__init__"
-    history_due = False
+    next_history_check = 0.0
     next_retry = 0.0  # 시작하자마자 한 번 재전송 시도
 
     while not stop_event.is_set():
@@ -1202,7 +1305,7 @@ def realtime_loop(stop_event, set_status):
         if not client_found:
             log("  ✅ 롤 클라이언트 감지 완료")
             client_found = True
-            history_due = True
+            next_history_check = 0.0
 
 
         # 2. 게임 상태 확인
@@ -1219,6 +1322,9 @@ def realtime_loop(stop_event, set_status):
             if not was_in_game:
                 log("  🎮 게임 진행 중... 종료를 기다리는 중")
                 was_in_game = True
+                live_capture = None
+            if phase in ("InProgress", "Reconnect"):
+                live_capture = collect_live_snapshot(lock_info, live_capture)
             set_status("게임 진행 중 — 종료를 기다리는 중")
             if stop_event.wait(GAME_CHECK_INTERVAL):
                 break
@@ -1231,10 +1337,12 @@ def realtime_loop(stop_event, set_status):
                 log("  ✅ 게임 종료 감지! 데이터 추출 중...")
             set_status("게임 종료 — 데이터 추출/업로드 중")
             try:
-                last_game_id = handle_end_of_game(lock_info, last_game_id)
+                last_game_id = handle_end_of_game(lock_info, last_game_id, live_capture)
             except Exception as e:
                 # 한 경기 처리 실패로 수집 루프 전체가 멈추지 않도록
                 log(f"  ⚠️  게임 종료 처리 중 오류: {e}")
+            if _pending_enrich:
+                process_pending_enrich(lock_info)
             set_status("게임 종료 처리 완료 — 다음 게임을 기다리는 중")
             was_in_game = False
             if stop_event.wait(GAME_CHECK_INTERVAL):
@@ -1244,9 +1352,9 @@ def realtime_loop(stop_event, set_status):
         # 대기 상태 — 보강 대기 중인 경기가 있으면 처리
         if _pending_enrich:
             process_pending_enrich(lock_info)
-        # 롤에 로그인하면 아직 안 올린 과거 내전을 자동으로 올림 (게임 중이 아닐 때)
-        if history_due and phase not in IN_GAME_PHASES and get_current_puuid(lock_info):
-            history_due = False
+        # 로그인 후 과거 경기 조회. 미수집 타임라인은 다음 동기화 주기에도 시도한다.
+        if phase is not None and time.time() >= next_history_check:
+            next_history_check = time.time() + RETRY_PENDING_INTERVAL
             set_status("과거 내전 확인 중...")
             try:
                 auto_sync_history(lock_info)
@@ -1522,8 +1630,9 @@ def build_history_match(lock_info, game, label=""):
         log(f"  {label} ⚠️  데이터 불완전, 건너뜀")
         return None, None
     attach_solo_tiers(lock_info, match_data)  # 경기일과 별개로 랭크 조회 시각을 기록
-    attach_phase_stats(lock_info, match_data, game_id, full_game)
-    return match_data, full_game
+    raw = {"matchHistory": full_game}
+    attach_phase_stats(lock_info, match_data, game_id, full_game, raw)
+    return match_data, raw
 
 
 def upload_history_game(lock_info, game, label=""):
@@ -1536,6 +1645,7 @@ def upload_history_game(lock_info, game, label=""):
     red_names = ", ".join(p["nickname"] for p in match_data["players"] if p["team"] == "red")
     log(f"  {label} {match_data['gameDuration']} | {blue_names} vs {red_names}")
 
+    match_data["refreshEvidence"] = True
     status, result = deliver(match_data, source="history", raw=raw)
     log("       " + describe_upload(status, result))
     return status == "ok" and not (result or {}).get("duplicate")
@@ -2063,7 +2173,7 @@ class CollectorGUI:
     def _ensure_autostart(self):
         """처음 실행할 때 Windows 로그인 시 자동 실행을 알아서 등록 (사용자가 끈 적이 있으면 그대로 둠)"""
         try:
-            if not is_autostart_installed() and not load_config().get("autostart_disabled"):
+            if not load_config().get("autostart_disabled") and get_autostart_command() != autostart_command():
                 install_autostart()
                 self.autostart_var.set(True)
                 self.log("Windows 로그인 시 자동 실행을 등록했습니다. 다음부터는 PC를 켜면 알아서 켜집니다.")

@@ -86,6 +86,7 @@ class CollectorTest(unittest.TestCase):
 
     def setUp(self):
         self.solo_games, self.one_v_one, self.aram_games = set(), set(), set()
+        self.available_timelines = set()
         self.tmp = tempfile.TemporaryDirectory()
         os.environ["NAEJEON_DATA_DIR"] = self.tmp.name
         FakeSite.mode = "ok"
@@ -123,14 +124,15 @@ class CollectorTest(unittest.TestCase):
     # ── 백업 → 업로드 ──
     def test_success_keeps_backup_and_clears_pending(self):
         collector.set_upload_token(TOKEN)
-        status, result = collector.deliver(sample_match(), raw={"gameId": 1001, "teams": []})
+        status, result = collector.deliver(sample_match(), raw={"endOfGame": {"gameId": 1001, "teams": []}})
         self.assertEqual(status, "ok")
         self.assertEqual(self.files("backups"), ["match_1001.json"])
         self.assertEqual(self.files("pending"), [])
         saved = json.load(open(os.path.join(self.tmp.name, "backups", "match_1001.json"), encoding="utf-8"))
         self.assertEqual(saved["gameId"], 1001)
         self.assertEqual(len(saved["players"]), 10)
-        self.assertIn("_raw", saved)  # LCU 원본도 함께 보관
+        self.assertEqual(saved["_rawResponses"]["endOfGame"], {"gameId": 1001, "teams": []})
+        self.assertNotIn("_rawResponses", FakeSite.received[-1]["match"])
         self.assertEqual(FakeSite.received[0]["match"]["gameId"], 1001)
         self.assertNotIn("secret", FakeSite.received[0])
 
@@ -217,6 +219,18 @@ class CollectorTest(unittest.TestCase):
                 beg = int(endpoint.split("begIndex=")[1].split("&")[0])
                 end = int(endpoint.split("endIndex=")[1])
                 return {"games": {"games": pages[beg:end]}}
+            if endpoint.startswith("/lol-match-history/v1/game-timelines/"):
+                if int(endpoint.rsplit("/", 1)[1]) not in self.available_timelines:
+                    return None
+                stats = {"totalGold": 4000, "xp": 5000, "minionsKilled": 80, "jungleMinionsKilled": 2}
+                return {"frames": [
+                    {"timestamp": second * 1000, "participantFrames": {str(i): stats for i in range(1, 11)},
+                     "events": [
+                         {"type": "CHAMPION_KILL", "timestamp": second * 1000 - i * 1000, "victimId": i, "killerId": 11 - i}
+                         for i in range(1, 11)
+                     ] + [{"type": "WARD_PLACED", "timestamp": second * 1000 - 10500}]}
+                    for second in (600, 900)
+                ]}
             if endpoint.startswith("/lol-match-history/v1/games/"):
                 gid = int(endpoint.rsplit("/", 1)[1])
                 if gid in self.solo_games:  # 나 + 봇 9명
@@ -372,8 +386,24 @@ class CollectorTest(unittest.TestCase):
         self.assertNotIn("objectives", FakeSite.received[-1]["match"])
         collector._pending_enrich[93]["next"] = 0
         collector.process_pending_enrich({})
+        self.assertIn(93, collector._pending_enrich)
+        count_with_details = len(FakeSite.received)
+        collector._pending_enrich[93]["next"] = 0
+        collector.process_pending_enrich({})
+        self.assertEqual(len(FakeSite.received), count_with_details)
+        self.available_timelines.add(93)
+        collector._pending_enrich[93]["next"] = 0
+        collector.process_pending_enrich({})
         self.assertNotIn(93, collector._pending_enrich)
         last = FakeSite.received[-1]["match"]
+        self.assertEqual(len(last["players"][0]["killTimeline"]["deaths"]), 2)
+        with open(os.path.join(self.tmp.name, "backups", "match_93.json"), encoding="utf-8") as f:
+            raw = json.load(f)["_rawResponses"]
+        self.assertEqual(set(raw), {"endOfGame", "matchHistory", "timeline"})
+        self.assertIn("WARD_PLACED", [event["type"] for event in raw["timeline"]["frames"][0]["events"]])
+        collector.save_backup(last, raw={"matchHistory": raw["matchHistory"]}, source="history")
+        with open(os.path.join(self.tmp.name, "backups", "match_93.json"), encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["_rawResponses"], raw)
         self.assertEqual(last["gameId"], 93)
         self.assertEqual(last["objectives"]["blue"]["towers"], 9)
         self.assertEqual(last["players"][0]["items"][0], 3089)
@@ -403,14 +433,18 @@ class CollectorTest(unittest.TestCase):
         collector.set_upload_token(TOKEN)
         self._fake_lcu([{"gameId": 71, "queueId": 0}, {"gameId": 72, "queueId": 0}, {"gameId": 73, "queueId": 0}])
         self.solo_games = {73}  # 봇전
+        self.available_timelines = {71}
         FakeSite.roster = {"names": [f"n{i}" for i in range(10)], "puuids": []}
         self.assertEqual(collector.auto_sync_history({}), (2, 0))
         self.assertEqual(sorted(m["match"]["gameId"] for m in FakeSite.received), [71, 72])
         self.assertTrue(all(m["source"] == "history" for m in FakeSite.received))
-        # 6시간 안에는 다시 하지 않고, 강제로 해도 이미 처리한 경기는 다시 올리지 않음
+        # 미수집인 경기만 다음 동기화에서 다시 시도한다.
         self.assertEqual(collector.auto_sync_history({}), (0, 0))
+        self.available_timelines.add(72)
+        self.assertEqual(collector.auto_sync_history({}, force=True), (1, 0))
+        self.assertEqual(FakeSite.received[-1]["match"]["gameId"], 72)
         self.assertEqual(collector.auto_sync_history({}, force=True), (0, 0))
-        self.assertEqual(len(FakeSite.received), 2)
+        self.assertEqual(len(FakeSite.received), 3)
 
     def test_auto_sync_skips_games_with_strangers(self):
         collector.set_upload_token(TOKEN)
@@ -509,6 +543,20 @@ class RatingExtensionTests(unittest.TestCase):
             collector.attach_solo_tiers({}, match)
         self.assertEqual(match["players"][0], {"nickname": "alias", "puuid": "sample-id",
                          "riotGameName": "sample-name", "tagLine": "abc"})
+
+    def test_live_capture_keeps_minute_samples_and_newer_cumulative_events(self):
+        import io
+        from unittest.mock import patch
+        session = {"gameData": {"gameId": 99, "isCustomGame": True}}
+        first = {"gameData": {"gameTime": 60}, "events": {"Events": []}}
+        later = {"gameData": {"gameTime": 72}, "events": {"Events": [{"EventName": "ChampionKill"}]}}
+        streams = [io.StringIO(json.dumps(data)) for data in (first, later)]
+        with patch.object(collector, "lcu_request", return_value=session), patch.object(
+            collector.urllib.request, "urlopen", side_effect=streams,
+        ):
+            capture = collector.collect_live_snapshot({}, None)
+            capture = collector.collect_live_snapshot({}, capture)
+        self.assertEqual(capture, {"gameId": "99", "minuteSamples": {"1": first}, "latest": later})
 
     def test_timeline_failure_preserves_match(self):
         from unittest.mock import patch

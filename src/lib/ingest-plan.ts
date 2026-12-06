@@ -118,7 +118,10 @@ export function keepRatingEvidence<T extends {
       merged.tagLine = previous.tagLine;
       merged.riotGameName ??= previous.riotGameName;
     }
-    merged.killTimeline ??= previous.killTimeline;
+    if (previous.killTimeline &&
+        (!player.killTimeline || previous.killTimeline.deaths.length > player.killTimeline.deaths.length)) {
+      merged.killTimeline = previous.killTimeline;
+    }
     if (previous.phaseStats || player.phaseStats) {
       merged.phaseStats = { ...previous.phaseStats, ...player.phaseStats };
       merged.phaseStatsVersion = 1;

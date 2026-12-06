@@ -320,6 +320,15 @@ describe("점수 개선용 수집 지표", () => {
     expect(merged[0]).toMatchObject(previous);
   });
 
+  it("타임라인 재동기화가 이미 저장한 킬 이벤트를 줄이지 않는다", () => {
+    const first = { timestamp: 60000, killer: 6, assists: [7] };
+    const second = { timestamp: 120000, killer: 8, assists: [] };
+    const previous = { nickname: "a", killTimeline: { participantId: 1, deaths: [first, second] } };
+    const partial = { nickname: "a", killTimeline: { participantId: 1, deaths: [first] } };
+    expect(keepRatingEvidence([previous], [partial])).toEqual([previous]);
+    expect(keepRatingEvidence([partial], [previous])).toEqual([previous]);
+  });
+
   it("조회 시각·큐별 랭크·구간 지표를 가져오기와 복원에서 유지한다", () => {
     const one = asCollector(legacyRows[0], 1);
     const extra = {

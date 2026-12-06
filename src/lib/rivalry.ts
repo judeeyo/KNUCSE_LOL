@@ -177,7 +177,7 @@ function champUses(games: RivalGame[], side: "a" | "b"): ChampUse[] {
 }
 
 /** 한 경기 한 선수의 비교 지표 (없는 값은 null) */
-function gameMetrics(match: Match, p: PlayerStat): Record<MetricKey, number | null> {
+export function gameMetrics(match: Match, p: PlayerStat): Record<MetricKey, number | null> {
   const minutes = minutesOf(match);
   const team = match.players.filter((x) => x.team === p.team);
   const teamKills = team.reduce((sum, x) => sum + x.kills, 0);

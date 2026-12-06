@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import { MatchupRadar, LaneNotes } from "./top-matchup-stats";
 import { ChampionIcon } from "@/components/ui/champion-icon";
 import { getChampionSplashUrl } from "@/lib/champions";
 import type { RivalGame, Rivalry } from "@/lib/rivalry";
@@ -221,12 +222,6 @@ function PairReview({ pair, onOpen }: { pair: Rivalry; onOpen: () => void }) {
   const games = [...pair.games].reverse();
   const recent = games.slice(0, 5);
   const wins = recent.filter(game => game.aWin).length;
-  const margins = games.flatMap(({ a, b }) => {
-    const left = a.phaseStats?.["15"]?.gold;
-    const right = b.phaseStats?.["15"]?.gold;
-    return left === undefined || right === undefined ? [] : [left - right];
-  });
-  const margin = margins.length ? Math.round(margins.reduce((sum, value) => sum + value, 0) / margins.length) : null;
   return <div className="space-y-4 border-t border-hairline bg-surface-1 p-3 sm:p-4">
     <div>
       <h4 className="text-xs font-bold text-mvp">맞대결 브리핑</h4>
@@ -234,9 +229,9 @@ function PairReview({ pair, onOpen }: { pair: Rivalry; onOpen: () => void }) {
         `${pair.a.wins > pair.b.wins ? pair.a.nickname : pair.b.nickname}, 통산 ${Math.abs(pair.a.wins - pair.b.wins)}승 차 우세`}</p>
       <p className="mt-1 text-sm text-ink-muted">최근 {recent.length}경기 · {pair.a.nickname} {wins}승, {pair.b.nickname} {recent.length - wins}승
         {pair.streak && pair.streak.count > 1 && ` · ${pair[pair.streak.side].nickname} ${pair.streak.count}연승 중`}</p>
-      {margin !== null && <p className="mt-1 text-sm text-ink-muted">15분 탑 골드 · {margin === 0 ? "평균 동률" :
-        `${margin > 0 ? pair.a.nickname : pair.b.nickname} 평균 ${score(Math.abs(margin), "G")} 우세`} (기록 {margins.length}경기)</p>}
     </div>
+    <MatchupRadar pair={pair} />
+    <LaneNotes pair={pair} />
     <div>
       <h4 className="mb-2 text-sm font-bold text-ink">경기별 전투록</h4>
       <ul className="divide-y divide-hairline rounded-lg border border-hairline">

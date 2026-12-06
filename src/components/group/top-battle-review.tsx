@@ -33,7 +33,7 @@ function leading(blue: PlayerStat, red: PlayerStat, left: number | undefined, ri
   if (left === right) return <span className="text-ink-subtle">동률</span>;
   const isBlue = left > right;
   return <span className={isBlue ? "text-blue-300" : "text-red-300"}>
-    {isBlue ? blue.nickname : red.nickname} <strong>+{number.format(Math.abs(left - right))}{unit && ` ${unit}`}</strong>
+    {isBlue ? blue.nickname : red.nickname} <strong>+{number.format(Math.abs(left - right))}{unit && ` ${unit}`}</strong> 우세
   </span>;
 }
 
@@ -100,34 +100,25 @@ export function SplashBg({ champion, side }: { champion: string | null; side: "l
   );
 }
 
-function hasKillEvents(game: RivalGame) {
-  return game.match.players.some(p => Boolean(p.killTimeline?.deaths.length));
-}
-
-function killEvents(game: RivalGame) {
-  const players = game.match.players;
-  const ids = new Map<number, PlayerStat>();
-  const duplicateIds = new Set<number>();
-  for (const player of players) {
+function soloReport(game: RivalGame) {
+  const tops = [game.a, game.b];
+  const mapped = (player: PlayerStat) => {
     const id = player.killTimeline?.participantId;
-    if (id === undefined) continue;
-    if (ids.has(id)) duplicateIds.add(id);
-    ids.set(id, player);
-  }
-  for (const id of duplicateIds) ids.delete(id);
-
-  const isTop = (player: PlayerStat | undefined) => player === game.a || player === game.b;
-  const events = players.flatMap(victim => (victim.killTimeline?.deaths ?? []).map(event => {
-    const killer = ids.get(event.killer);
-    const assists = event.assists.map(id => ids.get(id));
-    const solo = isTop(killer) && isTop(victim) && killer?.team !== victim.team && event.assists.length === 0;
-    const junglers = [killer, ...assists].filter(p => p?.lane === "jungle");
-    return { event, victim, killer, assists, solo, junglers, top: isTop(victim) || isTop(killer) || assists.some(isTop) };
-  })).sort((a, b) => a.event.timestamp - b.event.timestamp);
-
-  const complete = players.filter(p => p.killTimeline && ids.has(p.killTimeline.participantId)
-    && p.killTimeline.deaths.length === p.deaths).length;
-  return { events, complete };
+    return id !== undefined && game.match.players.filter(p => p.killTimeline?.participantId === id).length === 1;
+  };
+  const hasLogs = tops.some(player => player.killTimeline);
+  const complete = tops.every(player => mapped(player) && player.killTimeline?.deaths.length === player.deaths);
+  const events = tops.flatMap((victim, i) => {
+    const killer = tops[1 - i];
+    if (!mapped(killer) || !mapped(victim) || killer.team === victim.team) return [];
+    return (victim.killTimeline?.deaths ?? [])
+      .filter(event => event.killer === killer.killTimeline?.participantId && event.assists.length === 0)
+      .map(event => ({ timestamp: event.timestamp, killer, victim }));
+  }).sort((a, b) => a.timestamp - b.timestamp);
+  const label = complete ? `솔킬 ${events.length}회` : hasLogs
+    ? events.length ? `솔킬 ${events.length}회 확인 · 일부 수집` : "솔킬 기록 일부 수집"
+    : "솔킬 기록 미수집";
+  return { events, label };
 }
 
 function clock(ms: number) {
@@ -135,54 +126,29 @@ function clock(ms: number) {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
-function KillLog({ game }: { game: RivalGame }) {
-  const [scope, setScope] = useState<"top" | "all">("top");
-  const { events, complete } = killEvents(game);
-  const top = events.filter(e => e.top);
-  const visible = scope === "top" ? top : events;
-  const teamTone = (p: PlayerStat) => p.team === "blue" ? "text-blue-300" : "text-red-300";
-
-  return <section className="space-y-2">
-    <div className="flex flex-wrap items-center justify-between gap-2">
-      <h5 className="font-semibold text-ink">킬 로그</h5>
-      {events.length > 0 && <div role="group" aria-label="킬 로그 범위" className="flex gap-1 rounded-lg bg-surface-3 p-0.5">
-        {([["top", `탑 관여 ${top.length}`], ["all", `전체 ${events.length}`]] as const).map(([value, label]) =>
-          <button key={value} type="button" aria-pressed={scope === value} onClick={() => setScope(value)}
-            className={`cursor-pointer rounded-md px-2 py-1.5 text-xs ${scope === value ? "bg-surface-1 font-semibold text-ink" : "text-ink-muted hover:text-ink"}`}>
-            {label}
-          </button>)}
-      </div>}
+function SoloLog({ report }: { report: ReturnType<typeof soloReport> }) {
+  return <section className="space-y-2 rounded-lg border border-hairline bg-surface-1 p-3">
+    <div className="flex flex-wrap items-baseline justify-between gap-2">
+      <h5 className="font-bold text-ink">맞대결 솔킬</h5>
+      <span className="text-xs font-semibold text-ink-muted">{report.label}</span>
     </div>
-    {complete < game.match.players.length && <p className="text-xs text-ink-subtle">
-      {complete === 0 && events.length === 0 ? "킬 타임라인 미수집" : `일부 수집 · 데스와 로그가 맞는 선수 ${complete}/${game.match.players.length}명`}
-    </p>}
-    {events.length === 0 && complete === game.match.players.length && <p className="text-xs text-ink-subtle">기록된 킬 이벤트가 없습니다.</p>}
-    {visible.length === 0 && events.length > 0 && <p className="text-xs text-ink-subtle">수집된 로그에 탑 선수 관여가 없습니다.</p>}
-    {visible.length > 0 && <ol className="max-h-96 divide-y divide-hairline overflow-y-auto rounded-lg border border-hairline bg-surface-1">
-      {visible.map(({ event, victim, killer, assists, solo, junglers }, i) =>
-        <li key={`${event.timestamp}-${victim.id}-${i}`} className="grid grid-cols-[2.8rem_minmax(0,1fr)] gap-2 p-2">
-          <time className="text-xs font-semibold text-ink-subtle tabular-nums">{clock(event.timestamp)}</time>
-          <div className="min-w-0 space-y-1 break-words">
-            <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs">
-              {killer ? <><ChampionIcon name={killer.champion} size={16} className="rounded" /><strong className={teamTone(killer)}>{killer.nickname}</strong></>
-                : <span>{event.killer === 0 ? "처형" : "킬러 미확인"}</span>}
-              <span aria-label="피해자">→</span>
-              <ChampionIcon name={victim.champion} size={16} className="rounded" />
-              <strong className={teamTone(victim)}>{victim.nickname}</strong>
-            </div>
-            {assists.length > 0 && <p className="text-xs text-ink-subtle">도움 · {assists.map(p => p?.nickname ?? "미확인").join(", ")}</p>}
-            {solo && <span className="inline-block rounded bg-mvp/15 px-1.5 py-0.5 text-[11px] text-mvp">탑 맞상대 솔킬</span>}
-            {junglers.length > 0 && <p className="text-[11px] font-semibold text-primary">정글 관여 · {junglers.map(p => p?.nickname).join(", ")}</p>}
-          </div>
+    {report.events.length > 0 && <ol className="divide-y divide-hairline">
+      {report.events.map(({ timestamp, killer, victim }, index) =>
+        <li key={`${timestamp}-${victim.id}-${index}`} className="flex items-center gap-3 py-2">
+          <time className="w-10 shrink-0 text-sm font-bold tabular-nums text-ink">{clock(timestamp)}</time>
+          <ChampionIcon name={killer.champion} size={28} className="rounded" />
+          <span className="min-w-0 break-words">
+            <strong className={killer.team === "blue" ? "text-blue-300" : "text-red-300"}>{killer.nickname} 솔킬</strong>
+            <span className="block text-xs text-ink-muted">상대 {victim.nickname} · {victim.champion}</span>
+          </span>
         </li>)}
     </ol>}
   </section>;
 }
 
-function BattleDetails({ game, onOpen, title }: { game: RivalGame; onOpen: () => void; title: string }) {
+function BattleDetails({ game, report, onOpen, title }: { game: RivalGame; report: ReturnType<typeof soloReport>; onOpen: () => void; title: string }) {
   const { match } = game;
   const [blue, red] = sides(game);
-  const firstBlood = match.players.find(player => player.firstBlood);
   const phaseGold = minutes.map(minute => {
     const left = blue.phaseStats?.[minute]?.gold;
     const right = red.phaseStats?.[minute]?.gold;
@@ -220,11 +186,23 @@ function BattleDetails({ game, onOpen, title }: { game: RivalGame; onOpen: () =>
       <span className="relative col-start-2 row-start-1 text-sm font-bold text-ink">VS</span>
     </div>
     <div className="space-y-4 p-3 text-sm text-ink-muted">
-      {firstBlood && <p className="text-xs">경기 첫 킬 · {firstBlood.nickname} ({firstBlood.champion})</p>}
-      {minutes.map(minute => <section key={minute} className="space-y-1">
-        <h5 className="font-semibold text-ink">{minute}분 라인전</h5>
-        <MetricTable blue={blue} red={red} rows={phaseRows(game, minute)} />
-      </section>)}
+      <SoloLog report={report} />
+      <div className="grid gap-3 sm:grid-cols-2">
+        {minutes.map(minute => {
+          const rows = phaseRows(game, minute);
+          return <section key={minute} className="rounded-lg border border-hairline bg-surface-1 p-3">
+            <h5 className="border-b border-hairline pb-2 font-bold text-ink">{minute}분 라인전</h5>
+            {rows.every(row => row.left === undefined && row.right === undefined)
+              ? <p className="pt-2 text-xs text-ink-subtle">구간 지표 미수집</p>
+              : <dl className="divide-y divide-hairline">{rows.map(({label, left, right, unit}) =>
+                <div key={label} className="flex flex-wrap items-baseline justify-between gap-x-2 py-2">
+                  <dt className="text-xs font-medium">{label}</dt>
+                  <dd className="text-right text-sm font-semibold">{leading(blue, red, left, right, unit)}</dd>
+                  <dd className="w-full text-right text-xs text-ink-subtle tabular-nums">블루 {score(left)} · 레드 {score(right)}</dd>
+                </div>)}</dl>}
+          </section>;
+        })}
+      </div>
       {goldSwing !== undefined && goldSwing !== 0 && <p className="rounded-lg bg-surface-1 p-2 text-xs">
         10~15분 상대 대비 골드 격차가 <strong className={goldSwing > 0 ? "text-blue-300" : "text-red-300"}>
           {goldSwing > 0 ? blue.nickname : red.nickname} 쪽으로 {score(Math.abs(goldSwing), "G")}
@@ -234,7 +212,6 @@ function BattleDetails({ game, onOpen, title }: { game: RivalGame; onOpen: () =>
         <summary className="cursor-pointer py-1 font-semibold text-ink">경기 종료 지표</summary>
         <MetricTable blue={blue} red={red} rows={finalRows} />
       </details>
-      <KillLog game={game} />
     </div>
   </article>;
 }
@@ -265,6 +242,7 @@ function PairReview({ pair, onOpen }: { pair: Rivalry; onOpen: () => void }) {
       <ul className="divide-y divide-hairline rounded-lg border border-hairline">
         {games.map(game => {
           const expanded = game.match.id === gameId;
+          const report = soloReport(game);
           const winner = game.aWin ? game.a : game.b;
           return <li key={game.match.id}>
             <button type="button" aria-expanded={expanded} onClick={() => setGameId(expanded ? null : game.match.id)}
@@ -272,11 +250,11 @@ function PairReview({ pair, onOpen }: { pair: Rivalry; onOpen: () => void }) {
               <span className="min-w-0">
                 <span className="block text-xs text-ink-subtle">{gameLabel(game)} · {game.a.champion} vs {game.b.champion}</span>
                 <strong className="text-sm text-ink">{winner.nickname} 팀 승리</strong>
-                {hasKillEvents(game) && <span className="ml-2 text-xs text-ink-muted">킬 로그</span>}
+                <span className="ml-2 text-xs text-ink-muted">{report.label}</span>
               </span>
               <span aria-hidden="true" className="text-primary">{expanded ? "−" : "+"}</span>
             </button>
-            {expanded && <BattleDetails game={game} onOpen={onOpen} title="경기 분석" />}
+            {expanded && <BattleDetails game={game} report={report} onOpen={onOpen} title="경기 분석" />}
           </li>;
         })}
       </ul>

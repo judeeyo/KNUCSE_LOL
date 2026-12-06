@@ -7,7 +7,7 @@ import Link from "next/link";
 import { MatchupRadar, LaneNotes } from "./top-matchup-stats";
 import { ChampionIcon } from "@/components/ui/champion-icon";
 import { getChampionSplashUrl } from "@/lib/champions";
-import type { RivalGame, Rivalry } from "@/lib/rivalry";
+import { josa, type RivalGame, type Rivalry } from "@/lib/rivalry";
 import type { PlayerStat } from "@/lib/types";
 
 const minutes = ["10", "15"] as const;
@@ -108,7 +108,7 @@ function clock(ms: number) {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
-function SkirmishLog({ report }: { report: ReturnType<typeof topSkirmishes> }) {
+function SkirmishLog({ game, report }: { game: RivalGame; report: ReturnType<typeof topSkirmishes> }) {
   return <section className="space-y-2 rounded-lg border border-hairline bg-surface-1 p-3">
     <div className="flex flex-wrap items-baseline justify-between gap-2">
       <h5 className="font-bold text-ink">탑 맞대결 교전</h5>
@@ -120,9 +120,16 @@ function SkirmishLog({ report }: { report: ReturnType<typeof topSkirmishes> }) {
           <time className="w-10 shrink-0 text-sm font-bold tabular-nums text-ink">{clock(timestamp)}</time>
           <ChampionIcon name={killer.champion} size={28} className="rounded" />
           <span className="min-w-0 break-words">
-            <strong style={{ color: topPlayerColor(killer.nickname) }}>{jungler ? "정글 개입" : "솔킬"} · {killer.nickname} 처치</strong>
-            <span className="block text-xs text-ink-muted">상대 <span style={{ color: topPlayerColor(victim.nickname) }}>{victim.nickname}</span> · {victim.champion}</span>
-            {jungler && <span className="block text-xs text-ink-muted">정글 {jungler.nickname} · {jungler === killer ? "킬" : "어시스트"}</span>}
+            <span className="block text-xs font-semibold text-ink-subtle">{jungler ? "정글 개입" : "솔킬"}</span>
+            <strong className="block leading-relaxed text-ink">
+              <span style={{ color: topPlayerColor(killer.nickname) }}>{josa(killer.nickname, "이", "가")}</span>{" "}
+              <span style={{ color: topPlayerColor(victim.nickname) }}>{josa(victim.nickname, "을", "를")}</span> 처치
+            </strong>
+            {jungler && <span className="block text-xs text-ink-muted">
+              {jungler === killer
+                ? `탑 어시스트 · ${(victim === game.a ? game.b : game.a).nickname}`
+                : `정글 어시스트 · ${jungler.nickname}`}
+            </span>}
           </span>
         </li>)}
     </ol>}
@@ -169,7 +176,7 @@ function BattleDetails({ game, report, onOpen, title }: { game: RivalGame; repor
       <span className="relative col-start-2 row-start-1 text-sm font-bold text-ink">VS</span>
     </div>
     <div className="space-y-4 p-3 text-sm text-ink-muted">
-      <SkirmishLog report={report} />
+      <SkirmishLog game={game} report={report} />
       <div className="grid gap-3 sm:grid-cols-2">
         {minutes.map(minute => {
           const rows = phaseRows(game, minute);

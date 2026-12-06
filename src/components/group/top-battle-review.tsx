@@ -1,5 +1,6 @@
 "use client";
 
+import { topSkirmishes } from "@/lib/top-skirmishes";
 import { topPlayerColor } from "@/lib/top-player-color";
 import { useState } from "react";
 import Link from "next/link";
@@ -102,53 +103,33 @@ export function SplashBg({ champion, side }: { champion: string | null; side: "l
   );
 }
 
-function soloReport(game: RivalGame) {
-  const tops = [game.a, game.b];
-  const mapped = (player: PlayerStat) => {
-    const id = player.killTimeline?.participantId;
-    return id !== undefined && game.match.players.filter(p => p.killTimeline?.participantId === id).length === 1;
-  };
-  const hasLogs = tops.some(player => player.killTimeline);
-  const complete = tops.every(player => mapped(player) && player.killTimeline?.deaths.length === player.deaths);
-  const events = tops.flatMap((victim, i) => {
-    const killer = tops[1 - i];
-    if (!mapped(killer) || !mapped(victim) || killer.team === victim.team) return [];
-    return (victim.killTimeline?.deaths ?? [])
-      .filter(event => event.killer === killer.killTimeline?.participantId && event.assists.length === 0)
-      .map(event => ({ timestamp: event.timestamp, killer, victim }));
-  }).sort((a, b) => a.timestamp - b.timestamp);
-  const label = complete ? `솔킬 ${events.length}회` : hasLogs
-    ? events.length ? `솔킬 ${events.length}회 확인 · 일부 수집` : "솔킬 기록 일부 수집"
-    : "솔킬 기록 미수집";
-  return { events, label };
-}
-
 function clock(ms: number) {
   const seconds = Math.floor(ms / 1000);
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
-function SoloLog({ report }: { report: ReturnType<typeof soloReport> }) {
+function SkirmishLog({ report }: { report: ReturnType<typeof topSkirmishes> }) {
   return <section className="space-y-2 rounded-lg border border-hairline bg-surface-1 p-3">
     <div className="flex flex-wrap items-baseline justify-between gap-2">
-      <h5 className="font-bold text-ink">맞대결 솔킬</h5>
+      <h5 className="font-bold text-ink">탑 맞대결 교전</h5>
       <span className="text-xs font-semibold text-ink-muted">{report.label}</span>
     </div>
     {report.events.length > 0 && <ol className="divide-y divide-hairline">
-      {report.events.map(({ timestamp, killer, victim }, index) =>
+      {report.events.map(({ timestamp, killer, victim, jungler }, index) =>
         <li key={`${timestamp}-${victim.id}-${index}`} className="flex items-center gap-3 py-2">
           <time className="w-10 shrink-0 text-sm font-bold tabular-nums text-ink">{clock(timestamp)}</time>
           <ChampionIcon name={killer.champion} size={28} className="rounded" />
           <span className="min-w-0 break-words">
-            <strong style={{ color: topPlayerColor(killer.nickname) }}>{killer.nickname} 솔킬</strong>
+            <strong style={{ color: topPlayerColor(killer.nickname) }}>{jungler ? "정글 개입" : "솔킬"} · {killer.nickname} 처치</strong>
             <span className="block text-xs text-ink-muted">상대 <span style={{ color: topPlayerColor(victim.nickname) }}>{victim.nickname}</span> · {victim.champion}</span>
+            {jungler && <span className="block text-xs text-ink-muted">정글 {jungler.nickname} · {jungler === killer ? "킬" : "어시스트"}</span>}
           </span>
         </li>)}
     </ol>}
   </section>;
 }
 
-function BattleDetails({ game, report, onOpen, title }: { game: RivalGame; report: ReturnType<typeof soloReport>; onOpen: () => void; title: string }) {
+function BattleDetails({ game, report, onOpen, title }: { game: RivalGame; report: ReturnType<typeof topSkirmishes>; onOpen: () => void; title: string }) {
   const { match } = game;
   const [blue, red] = sides(game);
   const phaseGold = minutes.map(minute => {
@@ -188,7 +169,7 @@ function BattleDetails({ game, report, onOpen, title }: { game: RivalGame; repor
       <span className="relative col-start-2 row-start-1 text-sm font-bold text-ink">VS</span>
     </div>
     <div className="space-y-4 p-3 text-sm text-ink-muted">
-      <SoloLog report={report} />
+      <SkirmishLog report={report} />
       <div className="grid gap-3 sm:grid-cols-2">
         {minutes.map(minute => {
           const rows = phaseRows(game, minute);
@@ -238,7 +219,7 @@ function PairReview({ pair, onOpen }: { pair: Rivalry; onOpen: () => void }) {
       <ul className="divide-y divide-hairline rounded-lg border border-hairline">
         {games.map(game => {
           const expanded = game.match.id === gameId;
-          const report = soloReport(game);
+          const report = topSkirmishes(game);
           const winner = game.aWin ? game.a : game.b;
           return <li key={game.match.id}>
             <button type="button" aria-expanded={expanded} onClick={() => setGameId(expanded ? null : game.match.id)}

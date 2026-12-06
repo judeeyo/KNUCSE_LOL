@@ -72,7 +72,19 @@ export function RivalryTab({ group }: { group: Group }) {
             <span className="text-[11px] text-ink-tertiary">탑 맞대결 {f.pairs.reduce((sum, r) => sum + r.games.length, 0)}경기</span>
           </div>
 
-          <TopBattleReview games={f.pairs.flatMap(r => r.games)} onOpen={open} />
+          <div className="mx-4 border-l-2 border-mvp pl-3">
+            <h3 className="text-xs font-bold text-mvp">오늘의 관전 포인트</h3>
+            <p className="mt-1 text-lg font-bold text-ink">
+              {f.standings.filter(s => s.games && s.winRate === f.standings[0].winRate).map(s => s.nickname).join(" · ")}
+              {f.standings[1]?.winRate === f.standings[0].winRate ? " 공동 선두" : " 선두"}
+            </p>
+            {(() => {
+              const latest = f.pairs.reduce((a, b) => a.lastPlayedAt > b.lastPlayedAt ? a : b).games.at(-1);
+              if (!latest) return null;
+              const [winner, opponent] = latest.aWin ? [latest.a, latest.b] : [latest.b, latest.a];
+              return <p className="mt-1 text-sm text-ink-muted">최근 탑 맞대결은 {winner.nickname}({winner.champion}) 팀의 승리. 맞상대는 {opponent.nickname}({opponent.champion})였습니다.</p>;
+            })()}
+          </div>
 
           {/* 세 사람 순위 (일러스트 카드) */}
           <div className="grid gap-2 px-4 sm:grid-cols-3">
@@ -97,10 +109,7 @@ export function RivalryTab({ group }: { group: Group }) {
             })}
           </div>
 
-          <h3 className="px-4 text-sm font-semibold">상대별 전적</h3>
-          <ul className="divide-y divide-hairline/60 border-t border-hairline">
-            {f.pairs.map((r) => <RivalryRow key={r.key} r={r} onOpen={open} />)}
-          </ul>
+          <TopBattleReview pairs={f.pairs} onOpen={open} />
         </Card>
       ))}
 

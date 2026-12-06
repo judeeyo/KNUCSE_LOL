@@ -4,7 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { ChampionIcon } from "@/components/ui/champion-icon";
 import { getChampionSplashUrl } from "@/lib/champions";
-import type { RivalGame } from "@/lib/rivalry";
+import type { RivalGame, Rivalry } from "@/lib/rivalry";
 import type { PlayerStat } from "@/lib/types";
 
 const minutes = ["10", "15"] as const;
@@ -239,74 +239,71 @@ function BattleDetails({ game, onOpen, title }: { game: RivalGame; onOpen: () =>
   </article>;
 }
 
-function Comparison({ games }: { games: readonly [RivalGame, RivalGame] }) {
-  return <div className="rounded-lg border border-hairline bg-surface-1 p-2.5 sm:p-3">
-    <table className="w-full table-fixed text-xs">
-      <caption className="mb-2 text-left text-sm font-semibold text-ink">경기별 라인전 우세</caption>
-      <thead className="border-b border-hairline text-ink-muted">
-        <tr><th scope="col" className="w-[30%] py-1 text-left">지표</th><th scope="col" className="text-left">기준 경기</th><th scope="col" className="text-left">비교 경기</th></tr>
-      </thead>
-      <tbody className="divide-y divide-hairline/60">
-        {minutes.flatMap(minute => phaseMetrics.map(({ key, label, unit }) => <tr key={`${minute}-${key}`}>
-          <th scope="row" className="py-1.5 pr-1 text-left font-medium text-ink-muted">{minute}분 {label}</th>
-          {games.map(game => {
-            const [blue, red] = sides(game);
-            return <td key={game.match.id} className="break-words py-1.5 pr-1 tabular-nums">
-              {leading(blue, red, blue.phaseStats?.[minute]?.[key], red.phaseStats?.[minute]?.[key], unit)}
-            </td>;
-          })}
-        </tr>))}
-      </tbody>
-    </table>
+function PairReview({ pair, onOpen }: { pair: Rivalry; onOpen: () => void }) {
+  const [gameId, setGameId] = useState<string | null>(null);
+  const games = [...pair.games].reverse();
+  const recent = games.slice(0, 5);
+  const wins = recent.filter(game => game.aWin).length;
+  const margins = games.flatMap(({ a, b }) => {
+    const left = a.phaseStats?.["15"]?.gold;
+    const right = b.phaseStats?.["15"]?.gold;
+    return left === undefined || right === undefined ? [] : [left - right];
+  });
+  const margin = margins.length ? Math.round(margins.reduce((sum, value) => sum + value, 0) / margins.length) : null;
+  return <div className="space-y-4 border-t border-hairline bg-surface-1 p-3 sm:p-4">
+    <div>
+      <h4 className="text-xs font-bold text-mvp">맞대결 브리핑</h4>
+      <p className="mt-1 text-base font-bold text-ink">{pair.a.wins === pair.b.wins ? "통산 전적은 동률" :
+        `${pair.a.wins > pair.b.wins ? pair.a.nickname : pair.b.nickname}, 통산 ${Math.abs(pair.a.wins - pair.b.wins)}승 차 우세`}</p>
+      <p className="mt-1 text-sm text-ink-muted">최근 {recent.length}경기 · {pair.a.nickname} {wins}승, {pair.b.nickname} {recent.length - wins}승
+        {pair.streak && pair.streak.count > 1 && ` · ${pair[pair.streak.side].nickname} ${pair.streak.count}연승 중`}</p>
+      {margin !== null && <p className="mt-1 text-sm text-ink-muted">15분 탑 골드 · {margin === 0 ? "평균 동률" :
+        `${margin > 0 ? pair.a.nickname : pair.b.nickname} 평균 ${score(Math.abs(margin), "G")} 우세`} (기록 {margins.length}경기)</p>}
+    </div>
+    <div>
+      <h4 className="mb-2 text-sm font-bold text-ink">경기별 전투록</h4>
+      <ul className="divide-y divide-hairline rounded-lg border border-hairline">
+        {games.map(game => {
+          const expanded = game.match.id === gameId;
+          const winner = game.aWin ? game.a : game.b;
+          return <li key={game.match.id}>
+            <button type="button" aria-expanded={expanded} onClick={() => setGameId(expanded ? null : game.match.id)}
+              className="flex w-full cursor-pointer items-center justify-between gap-2 px-3 py-3 text-left hover:bg-surface-2">
+              <span className="min-w-0">
+                <span className="block text-xs text-ink-subtle">{gameLabel(game)} · {game.a.champion} vs {game.b.champion}</span>
+                <strong className="text-sm text-ink">{winner.nickname} 팀 승리</strong>
+                {hasKillEvents(game) && <span className="ml-2 text-xs text-ink-muted">킬 로그</span>}
+              </span>
+              <span aria-hidden="true" className="text-primary">{expanded ? "−" : "+"}</span>
+            </button>
+            {expanded && <BattleDetails game={game} onOpen={onOpen} title="경기 분석" />}
+          </li>;
+        })}
+      </ul>
+    </div>
   </div>;
 }
 
-export function TopBattleReview({ games, onOpen }: { games: RivalGame[]; onOpen: () => void }) {
-  const [firstId, setFirstId] = useState<string | null>(null);
-  const [secondId, setSecondId] = useState("");
-  const sorted = [...new Map(games.map(g => [g.match.id, g])).values()]
-    .sort((a, b) => Date.parse(b.match.createdAt) - Date.parse(a.match.createdAt) || b.match.id.localeCompare(a.match.id));
-  const first = sorted.find(g => g.match.id === firstId) ?? sorted[0];
-  const second = sorted.find(g => g.match.id === secondId && g.match.id !== first?.match.id);
-  const recentWithKills = sorted.find(hasKillEvents);
-  const changeFirst = (id: string) => {
-    setFirstId(id);
-    if (id === secondId && first) setSecondId(first.match.id);
-  };
-  const option = (g: RivalGame) => {
-    const [blue, red] = sides(g);
-    return <option key={g.match.id} value={g.match.id}>
-      {gameLabel(g)}{hasKillEvents(g) && " · 킬 로그"} · {blue.nickname} ({blue.champion}) vs {red.nickname} ({red.champion})
-    </option>;
-  };
-  const selectClass = "mt-1 w-full min-w-0 rounded-lg border border-hairline bg-surface-1 px-2 py-2 text-sm text-ink";
-
-  if (!first) return null;
-  return <section className="space-y-3 border-t border-hairline px-3 pt-3 sm:px-4">
-    <div className="flex flex-wrap items-center justify-between gap-2">
-      <h3 className="text-base font-semibold text-ink">전투록 · 경기 비교</h3>
-      {recentWithKills && !hasKillEvents(first) && <button type="button" onClick={() => changeFirst(recentWithKills.match.id)}
-        className="cursor-pointer rounded-md border border-hairline px-2 py-1 text-xs font-semibold text-primary hover:bg-surface-2">
-        킬 로그 있는 최신 경기
-      </button>}
-    </div>
-    <div className="grid gap-2 sm:grid-cols-2">
-      <label className="min-w-0 text-xs font-semibold text-ink-muted">기준 경기
-        <select className={selectClass} value={first.match.id} onChange={e => changeFirst(e.target.value)}>
-          {sorted.map(option)}
-        </select>
-      </label>
-      <label className="min-w-0 text-xs font-semibold text-ink-muted">비교 경기
-        <select className={selectClass} value={second?.match.id ?? ""} onChange={e => setSecondId(e.target.value)} disabled={sorted.length < 2}>
-          <option value="">{sorted.length < 2 ? "비교할 다른 경기 없음" : "비교할 경기 선택"}</option>
-          {sorted.filter(g => g.match.id !== first.match.id).map(option)}
-        </select>
-      </label>
-    </div>
-    {second && <Comparison games={[first, second]} />}
-    <div className={`grid gap-3 ${second ? "lg:grid-cols-2" : ""}`}>
-      <BattleDetails key={first.match.id} game={first} onOpen={onOpen} title="기준 경기" />
-      {second && <BattleDetails key={second.match.id} game={second} onOpen={onOpen} title="비교 경기" />}
-    </div>
+export function TopBattleReview({ pairs, onOpen }: { pairs: Rivalry[]; onOpen: () => void }) {
+  const [pairKey, setPairKey] = useState<string | null>(null);
+  return <section className="space-y-2 px-3 sm:px-4">
+    <h3 className="text-base font-bold text-ink">대진별 프리뷰</h3>
+    {pairs.map(pair => {
+      const expanded = pairKey === pair.key;
+      return <div key={pair.key} className="overflow-hidden rounded-lg border border-hairline">
+        <button type="button" aria-expanded={expanded} onClick={() => setPairKey(expanded ? null : pair.key)}
+          className="grid w-full cursor-pointer grid-cols-[1fr_auto_1fr] items-center gap-x-2 bg-gradient-to-r from-blue-950 via-slate-950 to-red-950 px-3 py-3 text-white hover:brightness-125">
+          <strong className="flex min-w-0 flex-wrap items-center justify-end gap-2 break-all text-sm">
+            {pair.a.mainChampion && <ChampionIcon name={pair.a.mainChampion} size={28} />}{pair.a.nickname}
+          </strong>
+          <span className="text-center"><span className="block text-[10px] font-bold tracking-widest text-slate-300">VS</span>
+            <span className="font-bold tabular-nums">{pair.a.wins} : {pair.b.wins}</span></span>
+          <strong className="flex min-w-0 flex-wrap items-center gap-2 break-all text-sm">{pair.b.nickname}
+            {pair.b.mainChampion && <ChampionIcon name={pair.b.mainChampion} size={28} />}</strong>
+          <span className="col-span-3 mt-1 text-xs text-slate-300">{pair.games.length}경기 · {expanded ? "대진 접기 ▴" : "대진 펼치기 ▾"}</span>
+        </button>
+        {expanded && <PairReview pair={pair} onOpen={onOpen} />}
+      </div>;
+    })}
   </section>;
 }

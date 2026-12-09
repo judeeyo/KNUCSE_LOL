@@ -51,7 +51,7 @@ export function LaneRotationCard({ players, selected, labels, matches, onToggle 
       <h2 className="flex flex-wrap items-center gap-2 text-lg font-bold text-ink">
         3판 라인 돌리기 <span className="rounded border border-primary/40 px-1.5 py-0.5 text-xs font-medium text-primary">BETA</span>
       </h2>
-      <p className="mt-1 break-keep text-sm text-ink-muted">10명을 5명씩 나누고, 같은 팀으로 3판을 진행합니다. 한 번 맡은 라인은 다시 배정하지 않습니다.</p>
+      <p className="mt-1 break-keep text-sm text-ink-muted">종합점수로 5대5 팀을 나눕니다. 팀은 3판 동안 고정하고, 라인은 앞선 판과 겹치지 않게 섞습니다.</p>
     </header>
 
     {!round && <>
@@ -79,6 +79,11 @@ export function LaneRotationCard({ players, selected, labels, matches, onToggle 
         </div>
       </div>
       <p className="text-xs text-ink-muted">이 3판은 1판을 짤 때의 참가자와 점수를 사용합니다. 새 참가자나 점수 설정을 쓰려면 새 편성을 눌러 주세요.</p>
+      <p className="text-sm tabular-nums text-ink-muted">
+        종합점수 합계 · <span className="text-blue-300">블루 {(round.blue.reduce((sum, p) => sum + p.overall, 0) / 100).toFixed(2)}</span>
+        {" / "}<span className="text-red-300">레드 {(round.red.reduce((sum, p) => sum + p.overall, 0) / 100).toFixed(2)}</span>
+      </p>
+      <h3 className="text-sm font-semibold">배정된 라인별 점수</h3>
       <table className="w-full table-fixed text-xs sm:text-sm">
         <caption className="sr-only">{view + 1}판 라인별 편성과 점수</caption>
         <thead className="text-ink-muted"><tr>
@@ -100,7 +105,7 @@ export function LaneRotationCard({ players, selected, labels, matches, onToggle 
       </table>
       <details className="text-xs text-ink-muted">
         <summary className="cursor-pointer py-2">점수 계산 기준</summary>
-        <p className="break-keep">선택한 점수 모델에 선수 본인의 라인별 경기 점수 차이를 반영합니다. 기록이 적으면 보정폭을 줄이고, 기록이 없으면 기본 점수를 씁니다. 맞라인 점수 차이가 큰 곳에 더 큰 벌점을 주어 다섯 라인을 고르게 맞춥니다.</p>
+        <p className="break-keep">선택한 점수 모델에 선수 본인의 라인별 경기 점수 차이를 반영합니다. 기록이 적으면 보정폭을 줄이고, 기록이 없으면 기본 점수를 씁니다. 라인 점수와 격차는 배정이 끝난 뒤 비교용으로만 표시합니다.</p>
       </details>
     </>}
 

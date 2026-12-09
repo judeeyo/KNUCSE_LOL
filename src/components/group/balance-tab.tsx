@@ -4,6 +4,7 @@ import { parsePastedPairs } from "@/lib/pasted-pairs";
 import { estimateRatings, tierEvidence, RATING_VERSION } from "@/lib/rating-model";
 import { useState, useMemo, useRef, useEffect } from "react";
 import { analyzeTeams, buildHistoryIndex, type TeamAnalysis } from "@/lib/team-analysis";
+import { LaneRotationCard } from "./lane-rotation-card";
 import { BalancePairEditor, type BalancePair } from "./balance-pair-editor";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -214,6 +215,7 @@ export function BalanceTab({ playerStats, group, initialMode = "auto" }: { playe
 
   return (
     <div className="space-y-6">
+      <LaneRotationCard players={allPlayers} selected={selected} labels={labels} matches={group.matches} onToggle={togglePlayer} />
       <Card className="space-y-3">
         <label className="block text-sm font-semibold" htmlFor="rating-method">점수 모델</label>
         <select id="rating-method" value={ratingMethod} className="w-full rounded-lg border border-hairline bg-surface-1 p-3 text-sm"

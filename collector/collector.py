@@ -38,13 +38,15 @@ SERVER_URL = "https://your-site.vercel.app"  # 사이트에서 내려받으면 �
 # 업로드 토큰(서버의 UPLOAD_SECRET)은 이 파일에 넣지 않는다.
 # 처음 실행할 때 한 번 입력하면 이 PC의 설정 파일(collector_config.json)에만 저장된다.
 APP_NAME = "naejeon-collector"
-COLLECTOR_VERSION = 3
+COLLECTOR_VERSION = 4
 # 관리 화면의 "토큰 포함 수집기"로 내려받으면 업로드 토큰이 여기 채워진다 (공개 다운로드에는 비어 있음)
 EMBEDDED_UPLOAD_TOKEN = ""
 # 다른 사람들과 한 5대5 커스텀이 올라가지 않도록: 10명 중 이만큼 이상이 사이트에 등록된 멤버일 때만 업로드
 ROSTER_MIN_KNOWN = 5
 HISTORY_SYNC_INTERVAL = 6 * 3600  # 같은 계정의 과거 경기 자동 동기화 간격 (초)
 SINGLE_INSTANCE_PORT = 47631
+RECENT_HISTORY_INTERVAL = 60  # 종료 화면에서 놓친 경기의 최근 전적 재확인
+RECENT_HISTORY_LIMIT = 20
 RETRY_PENDING_INTERVAL = 300  # 전송 대기 건 자동 재전송 간격 (초)
 POLL_INTERVAL = 5  # 클라이언트 감지 간격 (초)
 GAME_CHECK_INTERVAL = 10  # 게임 상태 체크 간격 (초)
@@ -445,6 +447,39 @@ def save_synced(ids):
         pass
 
 
+def sync_recent_history(lock_info, checked):
+    """최근 목록에서 종료 화면을 놓친 경기를 보강한다. 불완전한 응답은 다음 조회에서 다시 확인한다."""
+    for game in get_match_history(lock_info, max_total=RECENT_HISTORY_LIMIT):
+        if game.get("queueId") != 0 and game.get("gameType") != "CUSTOM_GAME":
+            continue
+        game_id = str(game.get("gameId") or "")
+        if not game_id or game_id in checked:
+            continue
+        full = get_full_game(lock_info, game_id)
+        ok, reason = naejeon_check(full)
+        if not ok:
+            if full and (reason.startswith("협곡이 아님") or reason.startswith("사람 ")):
+                checked.add(game_id)
+            continue
+        match_data, raw = build_history_match(lock_info, {**game, "_full": full})
+        if not match_data:
+            continue
+        ok, known = roster_check(match_data)
+        if not ok:
+            keep_unuploaded(match_data, known)
+            # 명단 미등록 경기는 일반 동기화나 수동 업로드에서 다시 확인할 수 있다.
+            checked.add(game_id)
+            continue
+        match_data["refreshEvidence"] = True
+        status, result = deliver(match_data, source="history", raw=raw)
+        log(f"  최근 전적 재확인 경기 {game_id}: " + describe_upload(status, result))
+        if status in ("ok", "rejected", "retry"):
+            # 성공 후 지표 보강은 일반 동기화가 담당하고, 서버 오류는 전송 대기열에서 재시도한다.
+            checked.add(game_id)
+        if status in ("retry", "no_token"):
+            break
+
+
 def auto_sync_history(lock_info, force=False):
     """롤에 로그인한 계정의 과거 내전 중 아직 안 올린 것을 올린다. (올린 수, 건너뛴 수) 반환.
     같은 계정은 HISTORY_SYNC_INTERVAL 마다 한 번만. 한 번 처리한 경기는 synced_games_events_v4.json 에 기억한다."""
@@ -464,8 +499,8 @@ def auto_sync_history(lock_info, force=False):
     if games:
         log(f"  🔄 과거 경기 자동 동기화: 확인할 커스텀 게임 {len(games)}개")
         naejeon, excluded = classify_custom_games(lock_info, games)
-        for g, _ in excluded:
-            if not g.get("_full"):
+        for g, reason in excluded:
+            if not g.get("_full") or reason == "참가자 식별 정보 확인 대기":
                 continue
             synced.add(str(g.get("gameId")))  # 내전이 아님 — 다시 볼 필요 없음
         for g in naejeon:
@@ -1149,8 +1184,8 @@ def handle_end_of_game(lock_info, last_game_id, live_capture=None):
         if attempt < EOG_RETRY_COUNT - 1:
             time.sleep(EOG_RETRY_INTERVAL)
 
-    if not eog:
-        log("  ⚠️  EOG 데이터를 가져올 수 없습니다")
+    if not eog or not eog.get("gameId"):
+        log("  ⚠️  종료 데이터가 준비되지 않았습니다. 최근 전적에서 다시 확인합니다.")
         return last_game_id
 
     game_id = eog.get("gameId")
@@ -1165,8 +1200,8 @@ def handle_end_of_game(lock_info, last_game_id, live_capture=None):
 
     match_data = format_match_data(eog)
     if not match_data or len(match_data["players"]) < 2:
-        log("  ⚠️  데이터 불완전, 건너뜁니다")
-        return game_id
+        log("  ⚠️  종료 데이터 불완전. 최근 전적에서 다시 확인합니다.")
+        return last_game_id
 
     # 혼자 한 커스텀(봇전·1대1 등)은 내전이 아니므로 올리지 않는다
     humans = [p for t in eog.get("teams", []) for p in t.get("players", []) if not p.get("botPlayer")]
@@ -1282,6 +1317,8 @@ def realtime_loop(stop_event, set_status):
     live_capture = None
     last_phase = "__init__"
     next_history_check = 0.0
+    next_recent_check = 0.0
+    recent_checked = set()
     next_retry = 0.0  # 시작하자마자 한 번 재전송 시도
 
     while not stop_event.is_set():
@@ -1306,7 +1343,7 @@ def realtime_loop(stop_event, set_status):
             log("  ✅ 롤 클라이언트 감지 완료")
             client_found = True
             next_history_check = 0.0
-
+            next_recent_check = 0.0
 
         # 2. 게임 상태 확인
         phase = get_game_phase(lock_info)
@@ -1322,6 +1359,7 @@ def realtime_loop(stop_event, set_status):
             if not was_in_game:
                 log("  🎮 게임 진행 중... 종료를 기다리는 중")
                 was_in_game = True
+                next_recent_check = 0.0
                 live_capture = None
             if phase in ("InProgress", "Reconnect"):
                 live_capture = collect_live_snapshot(lock_info, live_capture)
@@ -1352,6 +1390,12 @@ def realtime_loop(stop_event, set_status):
         # 대기 상태 — 보강 대기 중인 경기가 있으면 처리
         if _pending_enrich:
             process_pending_enrich(lock_info)
+        if phase is not None and time.time() >= next_recent_check and get_upload_token():
+            next_recent_check = time.time() + RECENT_HISTORY_INTERVAL
+            try:
+                sync_recent_history(lock_info, recent_checked)
+            except Exception as e:
+                log(f"  ⚠️  최근 전적 재확인 중 오류: {e}")
         # 로그인 후 과거 경기 조회. 미수집 타임라인은 다음 동기화 주기에도 시도한다.
         if phase is not None and time.time() >= next_history_check:
             next_history_check = time.time() + RETRY_PENDING_INTERVAL
@@ -1401,7 +1445,7 @@ def get_match_history(lock_info, count=None, max_total=2000):
         games, seen, beg = [], set(), 0
         size_idx = 0
         while beg < max_total:
-            size = sizes[size_idx]
+            size = min(sizes[size_idx], max_total - beg)
             page, status, body = _history_page(lock_info, base, beg, size)
             if page is None:
                 failures.append(f"{_redact(base)} [{beg}~{beg + size}] → HTTP {status} {body[:120]}")
@@ -1416,7 +1460,7 @@ def get_match_history(lock_info, count=None, max_total=2000):
                 break  # 같은 페이지가 반복되면(서버가 범위를 무시) 중단
             for g in fresh:
                 seen.add(g.get("gameId"))
-            games.extend(fresh)
+            games.extend(fresh[:max_total - len(games)])
             if len(page) < size:
                 break
             beg += size
@@ -1559,7 +1603,7 @@ def _is_bot_identity(player_info):
     """매치 상세의 participantIdentities[].player 가 봇인지.
     응답 형식이 버전마다 달라 "봇이라는 분명한 신호"가 있을 때만 봇으로 본다 (사람을 봇으로 오판해 내전을 버리지 않도록)."""
     if player_info is None:
-        return True
+        return False
     if player_info.get("isBot") or player_info.get("botPlayer"):
         return True
     puuid = str(player_info.get("puuid") or "")
@@ -1580,6 +1624,8 @@ def naejeon_check(full_game):
         return False, f"협곡이 아님(map {map_id})"
     participants = full_game.get("participants") or []
     identities = {i.get("participantId"): (i.get("player") or {}) for i in full_game.get("participantIdentities") or []}
+    if len(participants) == 10 and any(not identities.get(p.get("participantId")) for p in participants):
+        return False, "참가자 식별 정보 확인 대기"
     humans = [p for p in participants if not _is_bot_identity(identities.get(p.get("participantId")))]
     blue = sum(1 for p in humans if p.get("teamId", 100) == 100)
     red = len(humans) - blue
@@ -1626,8 +1672,8 @@ def build_history_match(lock_info, game, label=""):
         return None, None
 
     match_data = format_history_match(full_game)
-    if not match_data or len(match_data["players"]) != 10:
-        log(f"  {label} ⚠️  데이터 불완전, 건너뜀")
+    if not match_data or len(match_data["players"]) != 10 or len({p["team"] for p in match_data["players"] if p["win"]}) != 1:
+        log(f"  {label} ⚠️  참가자 또는 승패 데이터가 아직 불완전합니다")
         return None, None
     attach_solo_tiers(lock_info, match_data)  # 경기일과 별개로 랭크 조회 시각을 기록
     raw = {"matchHistory": full_game}

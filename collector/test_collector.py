@@ -446,6 +446,36 @@ class CollectorTest(unittest.TestCase):
         self.assertEqual(collector.auto_sync_history({}, force=True), (0, 0))
         self.assertEqual(len(FakeSite.received), 3)
 
+    def test_recent_history_recovers_missing_game_when_full_stats_arrive(self):
+        collector.set_upload_token(TOKEN)
+        self._fake_lcu([{"gameId": 71, "queueId": 0}, {"gameId": 72, "queueId": 0}], max_range=20)
+        FakeSite.roster = {"names": [f"n{i}" for i in range(10)], "puuids": []}
+        full_game = collector.get_full_game
+
+        def partial(lock, game_id):
+            data = full_game(lock, game_id)
+            if str(game_id) == "71":
+                data["participantIdentities"].pop()
+            return data
+
+        checked = set()
+        collector.get_full_game = partial
+        collector.sync_recent_history({}, checked)
+        self.assertEqual(checked, {"72"})
+        self.assertEqual([m["match"]["gameId"] for m in FakeSite.received], [72])
+
+        collector.get_full_game = full_game
+        collector.sync_recent_history({}, checked)
+        collector.sync_recent_history({}, checked)
+        self.assertEqual(checked, {"71", "72"})
+        self.assertEqual([m["match"]["gameId"] for m in FakeSite.received], [72, 71])
+        self.assertTrue(all(m["match"]["refreshEvidence"] for m in FakeSite.received))
+
+    def test_finish_without_game_id_does_not_replace_previous_game_id(self):
+        collector.get_eog_stats = lambda lock: {"teams": [{"players": []}]}
+        self.assertEqual(collector.handle_end_of_game({}, 55), 55)
+        self.assertEqual(FakeSite.received, [])
+
     def test_auto_sync_skips_games_with_strangers(self):
         collector.set_upload_token(TOKEN)
         self._fake_lcu([{"gameId": 81, "queueId": 0}])

@@ -46,7 +46,7 @@ export interface TeamObjectives {
   heralds: number;
 }
 
-export type MatchSource = "collector" | "history" | "manual" | "legacy-import" | "backup-import";
+export type MatchSource = "public-collector" | "collector" | "history" | "manual" | "legacy-import" | "backup-import";
 
 /** 경기 단위로 수집되지 않은 지표 (수기 기록에는 딜량·시야 등이 없음) */
 export interface MissingStats {

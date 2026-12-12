@@ -40,7 +40,7 @@ class FakeSite(BaseHTTPRequestHandler):
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])).decode())
         FakeSite.auth_seen.append(self.headers.get("Authorization"))
-        if self.headers.get("Authorization") != f"Bearer {TOKEN}":
+        if self.headers.get("Authorization") != f"Bearer {TOKEN}" and not body.get("publicUpload"):
             return self._send(401, {"error": "인증 실패"})
         if body.get("ping"):
             return self._send(200, {"ok": True})
@@ -120,6 +120,20 @@ class CollectorTest(unittest.TestCase):
         ok, msg = collector.check_connection()
         self.assertFalse(ok)
         self.assertIn("UPLOAD_SECRET", msg)
+
+    def test_public_zip_uploads_and_retries_without_sending_saved_token(self):
+        collector.set_upload_token("stale-token")
+        collector.PUBLIC_UPLOAD = True
+        try:
+            self.assertTrue(collector.check_connection()[0])
+            FakeSite.mode = "down"
+            self.assertEqual(collector.deliver(sample_match())[0], "retry")
+            FakeSite.mode = "ok"
+            self.assertEqual(collector.retry_pending(), (1, 0))
+            self.assertTrue(FakeSite.received[-1]["publicUpload"])
+            self.assertTrue(all(value is None for value in FakeSite.auth_seen))
+        finally:
+            collector.PUBLIC_UPLOAD = False
 
     # ── 백업 → 업로드 ──
     def test_success_keeps_backup_and_clears_pending(self):

@@ -33,8 +33,7 @@ export async function GET(req: NextRequest) {
       { status: 500 }
     );
   }
-  // 서버 주소만 채워 준다. 업로드 토큰(UPLOAD_SECRET) 같은 비밀값은 절대 넣지 않는다 —
-  // 이 ZIP 은 누구나 내려받을 수 있으므로, 토큰은 수집기를 처음 실행할 때 사용자가 직접 입력한다.
+  // 공개 ZIP에는 서버 주소와 공개 업로드 모드만 설정한다.
   pyContent = pyContent.replace(
     'SERVER_URL = "https://your-site.vercel.app"',
     `SERVER_URL = ${JSON.stringify(serverUrl)}`
@@ -42,6 +41,8 @@ export async function GET(req: NextRequest) {
 
   if (withToken) {
     pyContent = pyContent.replace('EMBEDDED_UPLOAD_TOKEN = ""', `EMBEDDED_UPLOAD_TOKEN = ${JSON.stringify(process.env.UPLOAD_SECRET)}`);
+  } else {
+    pyContent = pyContent.replace("PUBLIC_UPLOAD = False", "PUBLIC_UPLOAD = True");
   }
 
   const files = [{ name: "naejeon-collector.py", data: Buffer.from(pyContent, "utf-8") }];

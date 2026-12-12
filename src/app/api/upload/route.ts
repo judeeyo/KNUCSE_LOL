@@ -16,8 +16,11 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "요청 본문이 JSON 이 아닙니다" }, { status: 400 });
   }
 
-  const auth = checkUploader(req, body.secret);
-  if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
+  const publicUpload = body.publicUpload === true && !req.headers.has("authorization") && body.secret === undefined;
+  if (!publicUpload) {
+    const auth = checkUploader(req, body.secret);
+    if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
+  }
 
   // 토큰 확인만 하는 요청 (수집기 설정 화면의 "연결 확인")
   if (body.ping === true) return NextResponse.json({ ok: true });
@@ -29,7 +32,10 @@ export async function POST(req: NextRequest) {
 
   try {
     const source = body.source === "history" ? "history" : "collector";
-    const parsed = parseImportPayload(match, source);
+    const parsed = parseImportPayload(publicUpload ? {
+      gameId: match.gameId, gameCreation: match.gameCreation, createdAt: match.createdAt, gameDuration: match.gameDuration,
+      gameMode: match.gameMode, players: match.players, bans: match.bans, objectives: match.objectives,
+    } : match, source);
     if (parsed.matches.length !== 1) {
       return NextResponse.json({ error: "경기 형식을 읽을 수 없습니다", detail: parsed.errors }, { status: 400 });
     }
@@ -37,9 +43,9 @@ export async function POST(req: NextRequest) {
     // 수집기 업로드는 항상 "새 자료"로 취급 (같은 gameId 면 갱신)
     inc.restore = false;
     inc.id = undefined;
-    if (!inc.createdAt) inc.createdAt = new Date().toISOString();
+    if (!inc.createdAt && !publicUpload) inc.createdAt = new Date().toISOString();
 
-    const report = await ingestMatches(getServiceClient(), [inc], { dryRun: false, refreshEvidence: source === "history" && match.refreshEvidence === true });
+    const report = await ingestMatches(getServiceClient(), [inc], { publicUpload, refreshEvidence: !publicUpload && source === "history" && match.refreshEvidence === true });
     const item = report.items[0];
     if (item.status === "invalid") {
       return NextResponse.json({ error: `경기 데이터 불완전: ${item.reason}` }, { status: 400 });

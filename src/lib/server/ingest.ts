@@ -6,7 +6,7 @@ import { normalizeChampionName } from "@/lib/champions";
 import { normalizeNickname } from "@/lib/nicknames";
 import { assignLanesByOrder } from "@/lib/lanes";
 import { GROUP_NAME } from "@/lib/match-normalize";
-import { decideIngest, keepExistingNicknames, keepRatingEvidence, type ExistingMatch, type IngestDecision } from "@/lib/ingest-plan";
+import { decideIngest, publicRosterViolation, keepExistingNicknames, keepRatingEvidence, type ExistingMatch, type IngestDecision } from "@/lib/ingest-plan";
 import { naejeonViolation, validateIncoming, type IncomingMatch, type IncomingMember } from "@/lib/import-parse";
 import type { PlayerStat } from "@/lib/types";
 
@@ -47,7 +47,7 @@ interface Snapshot {
 
 async function loadSnapshot(sb: SupabaseClient): Promise<Snapshot> {
   const [m, mem] = await Promise.all([
-    sb.from("matches").select("id, game_id, created_at, review_status, players").eq("group_name", GROUP_NAME),
+    sb.from("matches").select("id, game_id, created_at, review_status, source, players").eq("group_name", GROUP_NAME),
     sb.from("members").select("nickname, aliases"),
   ]);
   if (m.error) throw new Error(`matches 조회 실패: ${m.error.message}`);
@@ -126,7 +126,7 @@ function summarize(inc: IncomingMatch): string {
 export async function ingestMatches(
   sb: SupabaseClient,
   incoming: IncomingMatch[],
-  opts: { dryRun?: boolean; refreshEvidence?: boolean; members?: IncomingMember[] } = {}
+  opts: { dryRun?: boolean; refreshEvidence?: boolean; publicUpload?: boolean; members?: IncomingMember[] } = {}
 ): Promise<IngestReport> {
   const dryRun = Boolean(opts.dryRun);
   const snap = await loadSnapshot(sb);
@@ -136,10 +136,16 @@ export async function ingestMatches(
   };
   // 계정 ID(puuid) → 가장 최근에 쓰인 닉네임. 닉네임을 바꾼 사람을 같은 사람으로 잇는 데 쓴다
   const puuidName = new Map<string, string>();
+  const publicAccounts = new Map<string, string>();
   for (const e of [...snap.existing].sort((a, b) => (a.created_at < b.created_at ? -1 : 1))) {
+    if (e.source === "public-collector") continue;
     for (const p of e.players || []) {
       const id = typeof p.puuid === "string" ? p.puuid : null;
-      if (id && typeof p.nickname === "string") puuidName.set(id, p.nickname);
+      if (id && typeof p.nickname === "string") {
+        puuidName.set(id, p.nickname);
+        const name = snap.aliasMap.get(p.nickname) || p.nickname;
+        if (!e.review_status && snap.memberSet.has(name) && !publicAccounts.has(id)) publicAccounts.set(id, name);
+      }
     }
   }
   // 이번 가져오기에서 새로 생긴 부캐 (기존 표기 → 추가할 Riot 닉네임들)
@@ -178,7 +184,8 @@ export async function ingestMatches(
 
   for (const inc of incoming) {
     const base = { date: inc.createdAt, gameId: inc.gameId, summary: summarize(inc) };
-    const invalid = validateIncoming(inc) ?? naejeonViolation(inc);
+    const invalid = validateIncoming(inc) ?? naejeonViolation(inc) ??
+      (opts.publicUpload ? publicRosterViolation(inc, publicAccounts, snap.memberSet) : null);
     if (invalid) {
       report.invalid++;
       report.items.push({ status: "invalid", reason: invalid, ...base });
@@ -186,6 +193,11 @@ export async function ingestMatches(
     }
     const decision: IngestDecision = decideIngest(snap.existing, inc);
 
+    if (opts.publicUpload && (decision.action === "update" || decision.action === "merge")) {
+      report.skipped++;
+      report.items.push({ status: "skipped", existingId: decision.existingId, ...base });
+      continue;
+    }
     if (decision.action === "skip") {
       report.skipped++;
       report.items.push({ status: "skipped", existingId: decision.existingId, reason: decision.reason, ...base });
@@ -225,14 +237,20 @@ export async function ingestMatches(
     let players = buildPlayers(inc, matchId, snap.aliasMap);
     if (!inc.restore) {
       // 같은 계정(puuid)이 예전에 다른 닉네임으로 기록돼 있으면 그 닉네임으로 이어 붙인다 (닉네임 변경 대응)
+      const accounts = opts.publicUpload ? publicAccounts : puuidName;
       const renames: Array<{ from: string; to: string }> = [];
       players = players.map((p) => {
-        const known = p.puuid ? puuidName.get(p.puuid) : undefined;
+        const known = p.puuid ? accounts.get(p.puuid) : undefined;
         if (!known || known === p.nickname) return p;
         renames.push({ from: p.nickname, to: known });
         return { ...p, nickname: known };
       });
-      noteRenames(renames);
+      if (!opts.publicUpload) noteRenames(renames);
+    }
+    if (opts.publicUpload && new Set(players.map(p => p.nickname)).size !== 10) {
+      report.invalid++;
+      report.items.push({ status: "invalid", reason: "정규화한 참가자 이름이 중복됐습니다", ...base });
+      continue;
     }
     if (target) {
       // 이미 있는 경기에 덮어쓸 때는 닉네임을 기존 기록 그대로 유지한다 (수기 표기·관리자가 고친 이름 보존)
@@ -248,7 +266,7 @@ export async function ingestMatches(
       game_duration: inc.gameDuration,
       game_mode: inc.gameMode || "rift",
       players,
-      source: inc.source,
+      source: opts.publicUpload ? "public-collector" : inc.source,
       time_unknown: inc.timeUnknown,
       // bans 열 = 경기 부가 정보: 밴 + 팀 오브젝트 (새 열을 만들지 않으려고 같은 JSON 에 둔다)
       bans:
@@ -283,15 +301,23 @@ export async function ingestMatches(
         report.items.push({ status: "updated", matchId, ...base });
       }
     } else {
-      const candidate = decision.action === "candidate";
+      const candidate = !opts.publicUpload && decision.action === "candidate";
       row.id = matchId;
       row.review_status = candidate ? "duplicate_candidate" : inc.reviewStatus;
-      row.duplicate_of = candidate ? decision.existingId : inc.duplicateOf;
+      row.duplicate_of = candidate && decision.action === "candidate" ? decision.existingId : inc.duplicateOf;
       // 백업 복원 시 "없던 경기" 표시도 그대로 (컬럼이 없는 DB 를 위해 값이 있을 때만 보냄)
       if (inc.excludedReason) row.excluded_reason = inc.excludedReason;
       if (!dryRun) {
-        const { error } = await sb.from("matches").insert(row);
+        const table = sb.from("matches");
+        const { data, error } = opts.publicUpload
+          ? await table.upsert(row, { onConflict: "game_id", ignoreDuplicates: true }).select("id")
+          : await table.insert(row);
         if (error) throw new Error(`경기 저장 실패: ${error.message}`);
+        if (opts.publicUpload && !data?.length) {
+          report.skipped++;
+          report.items.push({ status: "skipped", ...base });
+          continue;
+        }
       }
       snap.existing.push({
         id: matchId,
@@ -302,13 +328,14 @@ export async function ingestMatches(
       });
       if (candidate) {
         report.candidates++;
-        report.items.push({ status: "candidate", matchId, existingId: decision.existingId, reason: decision.reason, ...base });
+        if (decision.action === "candidate") report.items.push({ status: "candidate", matchId, existingId: decision.existingId, reason: decision.reason, ...base });
       } else {
         report.inserted++;
         report.items.push({ status: "inserted", matchId, ...base });
       }
     }
 
+    if (opts.publicUpload) continue;
     for (const p of players) {
       if (p.puuid) puuidName.set(p.puuid, p.nickname);
     }

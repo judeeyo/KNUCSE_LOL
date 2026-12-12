@@ -39,7 +39,8 @@ SERVER_URL = "https://your-site.vercel.app"  # 사이트에서 내려받으면 �
 # 업로드 토큰(서버의 UPLOAD_SECRET)은 이 파일에 넣지 않는다.
 # 처음 실행할 때 한 번 입력하면 이 PC의 설정 파일(collector_config.json)에만 저장된다.
 APP_NAME = "naejeon-collector"
-COLLECTOR_VERSION = 5
+COLLECTOR_VERSION = 6
+PUBLIC_UPLOAD = False
 # 관리 화면의 "토큰 포함 수집기"로 내려받으면 업로드 토큰이 여기 채워진다 (공개 다운로드에는 비어 있음)
 EMBEDDED_UPLOAD_TOKEN = ""
 # 다른 사람들과 한 5대5 커스텀이 올라가지 않도록: 10명 중 이만큼 이상이 사이트에 등록된 멤버일 때만 업로드
@@ -501,7 +502,7 @@ def auto_sync_history(lock_info, force=False):
     last = (cfg.get("history_synced_events_v4_at") or {}).get(puuid, 0)
     if not force and time.time() - last < HISTORY_SYNC_INTERVAL:
         return 0, 0
-    if not get_upload_token():
+    if not (PUBLIC_UPLOAD or get_upload_token()):
         return 0, 0
 
     synced = load_synced()
@@ -576,7 +577,7 @@ def retry_pending(quiet=False):
     files = list_pending()
     if not files:
         return 0, 0
-    if not get_upload_token():
+    if not (PUBLIC_UPLOAD or get_upload_token()):
         if not quiet:
             log(f"  ⚠️  전송 대기 {len(files)}건 — 업로드 토큰이 설정되지 않아 보류 중")
         return 0, len(files)
@@ -1030,18 +1031,19 @@ def upload_match(match_data, source="collector", quiet=False):
       retry    — 네트워크·서버 문제. 나중에 다시 보내면 됨
       rejected — 서버가 형식 오류로 거부 (다시 보내도 같은 결과)
       no_token — 업로드 토큰 미설정/불일치"""
-    token = get_upload_token()
-    if not token:
+    token = "" if PUBLIC_UPLOAD else get_upload_token()
+    if not (PUBLIC_UPLOAD or token):
         if not quiet:
             log("  ⚠️  업로드 토큰이 설정되지 않았습니다 — 로컬에만 저장합니다 ([업로드 토큰 설정] 버튼)")
         return "no_token", None
 
     url = f"{get_server_url()}/api/upload"
-    payload = json.dumps({"match": match_data, "source": source}).encode()
+    payload = json.dumps({"match": match_data, "source": source, "publicUpload": PUBLIC_UPLOAD}).encode()
 
     req = urllib.request.Request(url, data=payload, method="POST")
     req.add_header("Content-Type", "application/json")
-    req.add_header("Authorization", f"Bearer {token}")
+    if token:
+        req.add_header("Authorization", f"Bearer {token}")
 
     try:
         with urllib.request.urlopen(req, timeout=20) as resp:
@@ -1067,18 +1069,19 @@ def upload_match(match_data, source="collector", quiet=False):
 
 def check_connection():
     """서버 주소와 업로드 토큰이 맞는지 확인. (성공 여부, 메시지)"""
-    token = get_upload_token()
-    if not token:
+    token = "" if PUBLIC_UPLOAD else get_upload_token()
+    if not (PUBLIC_UPLOAD or token):
         return False, "업로드 토큰이 설정되지 않았습니다"
     req = urllib.request.Request(
-        f"{get_server_url()}/api/upload", data=json.dumps({"ping": True}).encode(), method="POST"
+        f"{get_server_url()}/api/upload", data=json.dumps({"ping": True, "publicUpload": PUBLIC_UPLOAD}).encode(), method="POST"
     )
     req.add_header("Content-Type", "application/json")
-    req.add_header("Authorization", f"Bearer {token}")
+    if token:
+        req.add_header("Authorization", f"Bearer {token}")
     try:
         with urllib.request.urlopen(req, timeout=15) as resp:
             json.loads(resp.read().decode())
-        return True, "서버 연결 및 토큰 확인 완료"
+        return True, "서버 연결 완료 — 일반 수집기" if PUBLIC_UPLOAD else "서버 연결 및 토큰 확인 완료"
     except urllib.error.HTTPError as e:
         if e.code == 401:
             return False, "토큰이 서버의 UPLOAD_SECRET 과 다릅니다"
@@ -1401,7 +1404,7 @@ def realtime_loop(stop_event, set_status):
         # 대기 상태 — 보강 대기 중인 경기가 있으면 처리
         if _pending_enrich:
             process_pending_enrich(lock_info)
-        if phase is not None and time.time() >= next_recent_check and get_upload_token():
+        if phase is not None and time.time() >= next_recent_check and (PUBLIC_UPLOAD or get_upload_token()):
             next_recent_check = time.time() + RECENT_HISTORY_INTERVAL
             try:
                 sync_recent_history(lock_info, recent_checked)
@@ -1801,7 +1804,7 @@ class CollectorGUI:
 
         self.log(f"서버: {get_server_url()}")
         self.log(f"백업 폴더: {get_data_dir()}")
-        if not get_upload_token():
+        if not (PUBLIC_UPLOAD or get_upload_token()):
             self.log("⚠️  업로드 토큰이 없습니다. [업로드 토큰 설정]을 눌러 입력하세요. (그 전까지는 로컬 백업만 저장)")
         waiting = len(list_pending())
         if waiting:
@@ -1813,7 +1816,7 @@ class CollectorGUI:
         if background:
             root.iconify()
         root.after(300, self.toggle_realtime)
-        if get_upload_token():
+        if PUBLIC_UPLOAD or get_upload_token():
             self.log("준비 완료 — 이 창은 닫지 말고 두세요(최소화 가능). 롤 내전이 끝나면 자동으로 올라갑니다.")
             threading.Thread(target=self._startup_check, daemon=True).start()
         else:
@@ -2191,6 +2194,9 @@ class CollectorGUI:
     # ─── 설정/백업 도구 ───
 
     def ask_token(self):
+        if PUBLIC_UPLOAD:
+            self.log("일반 수집기는 토큰 입력 없이 작동합니다.")
+            return
         from tkinter import simpledialog
         token = simpledialog.askstring(
             "업로드 토큰 설정",
@@ -2311,7 +2317,7 @@ def cli_main():
     print("=" * 50)
     print(f"  서버: {get_server_url()}")
     print(f"  백업 폴더: {get_data_dir()}")
-    if not get_upload_token():
+    if not (PUBLIC_UPLOAD or get_upload_token()):
         print("  ⚠️  업로드 토큰 미설정 — 로컬 백업만 저장합니다 (python collector.py --set-token)")
     print(f"  클라이언트 감지 간격: {POLL_INTERVAL}초")
     print()

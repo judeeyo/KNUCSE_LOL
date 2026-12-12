@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseImportPayload, parseImportText, parseCsv, validateIncoming, type IncomingMatch } from "./import-parse";
-import { decideIngest, keepExistingNicknames, keepRatingEvidence, type ExistingMatch } from "./ingest-plan";
+import { decideIngest, publicRosterViolation, keepExistingNicknames, keepRatingEvidence, type ExistingMatch } from "./ingest-plan";
 import { detectMissing, matchFingerprint, normalizePlayers, rowToMatch, kstDate } from "./match-normalize";
 import { buildPlayerStats, buildChampionStats, buildRadarStats, computeAwards } from "./stats";
 import type { Group } from "./types";
@@ -363,4 +363,18 @@ describe("아이템·주문·룬·팀 오브젝트", () => {
     expect(match.objectives).toEqual(obj);
     expect(match.bans).toBeUndefined(); // 밴이 비어 있으면 밴 없음으로
   });
+});
+
+
+it("공개 업로드는 기존에 연결된 서로 다른 등록 멤버의 계정 다섯 개를 요구한다", () => {
+  const raw = asCollector(legacyRows[0], 8498339372);
+  const inc = parseImportPayload(raw, "collector").matches[0];
+  inc.players.forEach((player, index) => { player.puuid = `account-${index}`; });
+  const accounts = new Map(inc.players.slice(0, 5).map(player => [player.puuid!, player.nickname]));
+  const members = new Set(accounts.values());
+
+  expect(publicRosterViolation(inc, accounts, members)).toBeNull();
+  expect(publicRosterViolation(inc, accounts, new Set())).toContain("5명 미만");
+  inc.players[9].puuid = inc.players[0].puuid;
+  expect(publicRosterViolation(inc, accounts, members)).toContain("중복");
 });

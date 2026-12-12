@@ -8,6 +8,7 @@ export interface ExistingMatch {
   game_id: string | null;
   created_at: string;
   review_status: string | null;
+  source?: string;
   players: Array<Record<string, unknown>>;
 }
 
@@ -24,6 +25,26 @@ export type IngestDecision =
 
 /** 날짜가 ±1일 이내이고 챔피언이 8개 이상 겹치면 같은 경기일 가능성이 있다고 본다 */
 const SIMILAR_MIN_OVERLAP = 8;
+
+/** 공개 제출에는 기존 기록에서 등록 멤버에 연결된 Riot 계정만 명단 확인에 사용한다. */
+export function publicRosterViolation(
+  inc: IncomingMatch, registeredAccounts: ReadonlyMap<string, string>, members: ReadonlySet<string>,
+): string | null {
+  if (!inc.gameId || !/^[1-9][0-9]{6,15}$/.test(inc.gameId) || !inc.createdAt) return "경기 ID 또는 시작 시각 누락";
+  if (inc.players.length !== 10 || inc.players.filter(player => player.team === "blue").length !== 5) {
+    return "5대5 경기만 업로드할 수 있습니다";
+  }
+  const accounts = inc.players.flatMap(player => player.puuid ? [player.puuid] : []);
+  if (new Set(accounts).size !== accounts.length) return "같은 Riot 계정이 중복됐습니다";
+  const known = new Set(accounts.flatMap(id => {
+    const name = registeredAccounts.get(id);
+    return name && members.has(name) ? [name] : [];
+  }));
+  if (known.size < 5) return "기존 전적과 일치하는 등록 멤버의 Riot 계정이 5명 미만입니다";
+  const names = inc.players.map(player => (player.puuid && registeredAccounts.get(player.puuid)) || player.nickname);
+  if (new Set(names).size !== 10) return "참가자 이름이 중복됐습니다";
+  return null;
+}
 
 export function decideIngest(existing: ExistingMatch[], inc: IncomingMatch): IngestDecision {
   if (inc.id) {

@@ -125,7 +125,7 @@ const numOrNull = (v: unknown): number | null => {
 };
 
 const LANES = new Set(["top", "jungle", "mid", "adc", "support"]);
-const SOURCES = new Set(["collector", "history", "manual", "legacy-import", "backup-import"]);
+const SOURCES = new Set(["public-collector", "collector", "history", "manual", "legacy-import", "backup-import"]);
 
 function toIso(v: unknown): string | null {
   if (v === null || v === undefined || v === "") return null;

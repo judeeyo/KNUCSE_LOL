@@ -6,7 +6,7 @@ import { normalizeChampionName } from "@/lib/champions";
 import { normalizeNickname } from "@/lib/nicknames";
 import { assignLanesByOrder } from "@/lib/lanes";
 import { GROUP_NAME } from "@/lib/match-normalize";
-import { decideIngest, publicRosterViolation, keepExistingNicknames, keepRatingEvidence, type ExistingMatch, type IngestDecision } from "@/lib/ingest-plan";
+import { decideIngest, isExternalMatch, publicRosterViolation, keepExistingNicknames, keepRatingEvidence, type ExistingMatch, type IngestDecision } from "@/lib/ingest-plan";
 import { naejeonViolation, validateIncoming, type IncomingMatch, type IncomingMember } from "@/lib/import-parse";
 import type { PlayerStat } from "@/lib/types";
 
@@ -47,7 +47,7 @@ interface Snapshot {
 
 async function loadSnapshot(sb: SupabaseClient): Promise<Snapshot> {
   const [m, mem] = await Promise.all([
-    sb.from("matches").select("id, game_id, created_at, review_status, source, players").eq("group_name", GROUP_NAME),
+    sb.from("matches").select("id, game_id, created_at, review_status, source, bans, players").eq("group_name", GROUP_NAME),
     sb.from("members").select("nickname, aliases"),
   ]);
   if (m.error) throw new Error(`matches 조회 실패: ${m.error.message}`);
@@ -252,15 +252,19 @@ export async function ingestMatches(
       report.items.push({ status: "invalid", reason: "정규화한 참가자 이름이 중복됐습니다", ...base });
       continue;
     }
-    if (target) {
+    const existingRow = target ? snap.existing.find(x => x.id === target) : undefined;
+    if (existingRow) {
       // 이미 있는 경기에 덮어쓸 때는 닉네임을 기존 기록 그대로 유지한다 (수기 표기·관리자가 고친 이름 보존)
-      const existingRow = snap.existing.find((x) => x.id === target);
-      if (existingRow) {
-        const kept = keepExistingNicknames(existingRow.players, players);
-        players = keepRatingEvidence(existingRow.players, kept.players);
-        noteRenames(kept.renames);
-      }
+      const kept = keepExistingNicknames(existingRow.players, players);
+      players = keepRatingEvidence(existingRow.players, kept.players);
+      noteRenames(kept.renames);
     }
+    const external = inc.restore ? inc.isExternal :
+      existingRow?.bans?.isExternal ?? (inc.source === "collector" || inc.source === "history"
+        ? isExternalMatch(players, p => opts.publicUpload
+          ? Boolean(p.puuid && publicAccounts.has(p.puuid))
+          : snap.memberSet.has(snap.aliasMap.get(p.nickname) || p.nickname))
+        : undefined);
     const row: Record<string, unknown> = {
       group_name: GROUP_NAME,
       game_duration: inc.gameDuration,
@@ -268,13 +272,14 @@ export async function ingestMatches(
       players,
       source: opts.publicUpload ? "public-collector" : inc.source,
       time_unknown: inc.timeUnknown,
-      // bans 열 = 경기 부가 정보: 밴 + 팀 오브젝트 (새 열을 만들지 않으려고 같은 JSON 에 둔다)
+      // 밴·오브젝트·외전 표시는 같은 JSON 에 저장한다.
       bans:
-        inc.bans || inc.objectives
+        inc.bans || inc.objectives || external !== undefined
           ? {
               blue: (inc.bans?.blue || []).map(normalizeChampionName),
               red: (inc.bans?.red || []).map(normalizeChampionName),
               ...(inc.objectives ? { objectives: inc.objectives } : {}),
+              ...(external !== undefined ? { isExternal: external } : {}),
             }
           : null,
     };
@@ -291,6 +296,7 @@ export async function ingestMatches(
       const e = snap.existing.find((x) => x.id === matchId);
       if (e) {
         e.players = players as unknown as ExistingMatch["players"];
+        e.bans = row.bans as ExistingMatch["bans"];
         if (inc.gameId) e.game_id = inc.gameId;
       }
       if (decision.action === "merge") {
@@ -324,6 +330,7 @@ export async function ingestMatches(
         game_id: inc.gameId,
         created_at: inc.createdAt || new Date().toISOString(),
         review_status: (row.review_status as string) || null,
+        bans: row.bans as ExistingMatch["bans"],
         players: players as unknown as ExistingMatch["players"],
       });
       if (candidate) {

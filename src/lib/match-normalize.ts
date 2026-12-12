@@ -15,7 +15,7 @@ export interface MatchRow {
   game_duration?: string | null;
   game_mode?: string | null;
   game_id?: string | null;
-  bans?: { blue?: string[]; red?: string[]; objectives?: Match["objectives"] } | null;
+  bans?: { blue?: string[]; red?: string[]; isExternal?: boolean; objectives?: Match["objectives"] } | null;
   players: unknown;
   source?: string | null;
   time_unknown?: boolean | null;
@@ -83,6 +83,7 @@ export function rowToMatch(row: MatchRow): Match {
     gameDuration: row.game_duration || "",
     players,
     bans: normalizeBans(row.bans),
+    isExternal: row.bans?.isExternal === true,
     objectives: row.bans?.objectives?.blue && row.bans.objectives.red ? row.bans.objectives : undefined,
     source: (row.source as MatchSource) || undefined,
     gameId: row.game_id || undefined,

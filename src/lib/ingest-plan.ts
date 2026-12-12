@@ -9,6 +9,7 @@ export interface ExistingMatch {
   created_at: string;
   review_status: string | null;
   source?: string;
+  bans?: { isExternal?: boolean } | null;
   players: Array<Record<string, unknown>>;
 }
 
@@ -44,6 +45,19 @@ export function publicRosterViolation(
   const names = inc.players.map(player => (player.puuid && registeredAccounts.get(player.puuid)) || player.nickname);
   if (new Set(names).size !== 10) return "참가자 이름이 중복됐습니다";
   return null;
+}
+
+export function isExternalMatch(
+  players: readonly IncomingMatch["players"][number][],
+  isKnown: (player: IncomingMatch["players"][number]) => boolean,
+): boolean {
+  if (players.length !== 10 || new Set(players.map(p => p.nickname)).size !== 10) return false;
+  const blue = players.filter(p => p.team === "blue");
+  const red = players.filter(p => p.team === "red");
+  if (blue.length !== 5 || red.length !== 5) return false;
+  const blueKnown = blue.filter(isKnown).length;
+  const redKnown = red.filter(isKnown).length;
+  return Math.max(blueKnown, redKnown) === 5 && Math.min(blueKnown, redKnown) <= 1;
 }
 
 export function decideIngest(existing: ExistingMatch[], inc: IncomingMatch): IngestDecision {

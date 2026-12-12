@@ -218,6 +218,9 @@ export default function MatchDetailPage() {
                 ...(match.timeUnknown ? {} : { hour: "2-digit", minute: "2-digit" }),
               })}
             </div>
+            {match.isExternal && (
+              <span className="text-xs text-ink-subtle px-2 py-0.5 rounded-full bg-surface-2">외전</span>
+            )}
             {match.gameDuration && (
               <span className="text-xs text-ink-subtle px-2 py-0.5 rounded-full bg-surface-2">
                 {match.gameDuration}

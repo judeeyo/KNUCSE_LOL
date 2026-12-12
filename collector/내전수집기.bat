@@ -3,6 +3,12 @@ chcp 65001 >nul
 title 컴학내전 수집기
 setlocal
 
+if not exist "%~dp0naejeon-collector.py" (
+  echo ZIP 압축을 모두 푼 다음, 압축을 푼 폴더에서 이 파일을 실행해 주세요.
+  pause
+  exit /b 1
+)
+
 rem ── 1. Python 찾기 (Microsoft Store 가짜 바로가기 WindowsApps 는 제외) ──
 call :findpython
 if defined PYW goto run
@@ -26,9 +32,9 @@ exit /b 0
 :findpython
 set "PYW="
 for /f "delims=" %%i in ('where pythonw 2^>nul ^| findstr /v /i "WindowsApps"') do if not defined PYW set "PYW=%%i"
-if not defined PYW for /f "delims=" %%i in ('where pyw 2^>nul ^| findstr /v /i "WindowsApps"') do if not defined PYW set "PYW=%%i"
 for %%v in (313 312 311 310) do if not defined PYW if exist "%LOCALAPPDATA%\Programs\Python\Python%%v\pythonw.exe" set "PYW=%LOCALAPPDATA%\Programs\Python\Python%%v\pythonw.exe"
 for %%v in (313 312 311 310) do if not defined PYW if exist "%ProgramFiles%\Python%%v\pythonw.exe" set "PYW=%ProgramFiles%\Python%%v\pythonw.exe"
+if not defined PYW for /f "delims=" %%i in ('py -3 -c "import sys, tkinter; print(sys.executable)" 2^>nul') do if exist "%%~dpipythonw.exe" set "PYW=%%~dpipythonw.exe"
 exit /b 0
 
 :manual

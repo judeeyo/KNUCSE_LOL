@@ -47,7 +47,7 @@ assert.equal(merged.game_id, "7000010");
 assert.equal(merged.time_unknown, false);
 assert.equal(merged.players[1].damageDealt, 15100);
 assert.deepEqual(merged.players.map((p) => p.nickname), target.players.map((p) => p.nickname));
-assert.deepEqual(merged.bans, { blue: ["아리"], red: ["제드"] });
+assert.deepEqual(merged.bans, { blue: ["아리"], red: ["제드"], isExternal: false });
 const owner = target.players[0].nickname;
 assert.ok(s.members.find((m) => m.nickname === owner).aliases.includes("RiotName#KR1"), "Riot 닉네임이 부캐로 등록돼야 한다");
 assert.equal(s.members.some((m) => m.nickname === "RiotName#KR1"), false, "Riot 닉네임이 별도 선수로 생기면 안 된다");
@@ -215,6 +215,28 @@ assert.equal(await unzipPy(r), `EMBEDDED_UPLOAD_TOKEN = ${JSON.stringify(TOKEN)}
 const roster = await (await fetch(BASE + "/api/roster")).json();
 assert.ok(roster.names.includes("Eddie") && Array.isArray(roster.puuids));
 step("수집기: 공개본 토큰 없음, 관리자본 토큰 내장, 멤버 명단 API");
+
+// 13. 신규 PC의 공개 업로드: 양 진영의 외전 조합 · 중복 · 분산된 5명 검증
+const publicUpload = match => post("/api/upload", { match, publicUpload: true });
+assert.equal((await post("/api/upload", { ping: true, publicUpload: true })).body.ok, true);
+for (const [id, guests, isExternal] of [
+  [9300001, [5, 6, 7, 8, 9], true],
+  [9300002, [0, 1, 2, 3], true],
+  [9300003, [0, 1, 5, 6, 7], false],
+  [9300004, [5, 6, 7], false],
+]) {
+  const match = withIds(id, false);
+  match.players = match.players.map((p, i) => guests.includes(i)
+    ? { ...p, nickname: `guest-${id}-${i}`, puuid: `guest-account-${id}-${i}` }
+    : p);
+  const result = await publicUpload(match);
+  assert.equal(result.status, 200, JSON.stringify(result.body));
+  assert.equal(result.body.status, "inserted");
+  const row = (await state()).matches.find(m => m.game_id === String(id));
+  assert.equal(row.bans.isExternal, isExternal);
+  assert.equal((await publicUpload(match)).body.duplicate, true);
+}
+step("토큰 없이 외전·내전 등록, 재전송 시 중복 방지");
 
 await fetch(MOCK + "/__mock/reset", { method: "POST" });
 console.log("OK: API 흐름 검증 완료");

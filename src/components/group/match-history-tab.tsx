@@ -143,6 +143,7 @@ function MatchCard({
             )}
           </div>
           <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+            {match.isExternal && <Badge variant="default">외전</Badge>}
             {match.source === "legacy-import" && (
               <Badge variant="default" className="whitespace-nowrap">수기 기록</Badge>
             )}

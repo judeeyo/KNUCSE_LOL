@@ -68,6 +68,7 @@ export interface IncomingMatch {
   source: MatchSource;
   reviewStatus: "duplicate_candidate" | null;
   duplicateOf: string | null;
+  isExternal?: boolean;
   excludedReason?: string | null;
   players: IncomingPlayer[];
 }
@@ -271,6 +272,10 @@ function parseRow(r: Obj, errors: string[]): IncomingMatch | null {
   }
   if (!Array.isArray(players)) return null;
   const source = SOURCES.has(String(r.source)) ? (String(r.source) as MatchSource) : "backup-import";
+  let metadata = r.bans;
+  if (typeof metadata === "string") {
+    try { metadata = JSON.parse(metadata); } catch { metadata = null; }
+  }
   return {
     id: r.id ? String(r.id) : undefined,
     restore: true,
@@ -279,8 +284,9 @@ function parseRow(r: Obj, errors: string[]): IncomingMatch | null {
     timeUnknown: r.time_unknown === true || r.time_unknown === "true" || r.time_unknown === "t",
     gameDuration: String(r.game_duration ?? ""),
     gameMode: String(r.game_mode ?? "rift"),
-    bans: parseBans(r.bans),
-    objectives: parseObjectives(isObj(r.bans) ? (r.bans as Obj).objectives : typeof r.bans === "string" ? (() => { try { return JSON.parse(r.bans as string).objectives; } catch { return null; } })() : null),
+    bans: parseBans(metadata),
+    objectives: parseObjectives(isObj(metadata) ? metadata.objectives : null),
+    isExternal: isObj(metadata) && typeof metadata.isExternal === "boolean" ? metadata.isExternal : undefined,
     source,
     reviewStatus: r.review_status === "duplicate_candidate" ? "duplicate_candidate" : null,
     duplicateOf: r.duplicate_of ? String(r.duplicate_of) : null,

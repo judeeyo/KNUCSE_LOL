@@ -420,6 +420,19 @@ class CollectorTest(unittest.TestCase):
         finally:
             collector.EMBEDDED_UPLOAD_TOKEN = ""
 
+    def test_ready_package_uses_current_token_over_stale_pc_settings(self):
+        collector.set_upload_token("old-token")
+        collector.EMBEDDED_UPLOAD_TOKEN = TOKEN
+        try:
+            self.assertEqual(collector.get_upload_token(), TOKEN)
+            self.assertTrue(collector.check_connection()[0])
+            collector.set_upload_token("manual-token")
+            self.assertEqual(collector.get_upload_token(), "manual-token")
+            collector.EMBEDDED_UPLOAD_TOKEN = "next-package-token"
+            self.assertEqual(collector.get_upload_token(), "next-package-token")
+        finally:
+            collector.EMBEDDED_UPLOAD_TOKEN = ""
+
     def test_roster_check(self):
         m = sample_match(1)
         self.assertEqual(collector.roster_check(m), (True, None))  # 명단을 못 받으면 거르지 않음

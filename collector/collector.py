@@ -26,6 +26,7 @@ import re
 import sys
 import ssl
 import base64
+import hashlib
 import threading
 import subprocess
 import urllib.parse
@@ -38,7 +39,7 @@ SERVER_URL = "https://your-site.vercel.app"  # 사이트에서 내려받으면 �
 # 업로드 토큰(서버의 UPLOAD_SECRET)은 이 파일에 넣지 않는다.
 # 처음 실행할 때 한 번 입력하면 이 PC의 설정 파일(collector_config.json)에만 저장된다.
 APP_NAME = "naejeon-collector"
-COLLECTOR_VERSION = 4
+COLLECTOR_VERSION = 5
 # 관리 화면의 "토큰 포함 수집기"로 내려받으면 업로드 토큰이 여기 채워진다 (공개 다운로드에는 비어 있음)
 EMBEDDED_UPLOAD_TOKEN = ""
 # 다른 사람들과 한 5대5 커스텀이 올라가지 않도록: 10명 중 이만큼 이상이 사이트에 등록된 멤버일 때만 업로드
@@ -121,13 +122,23 @@ def save_config(cfg):
 
 
 def get_upload_token():
-    """업로드 토큰: 환경변수 NAEJEON_UPLOAD_TOKEN > 설정 파일"""
-    return (os.environ.get("NAEJEON_UPLOAD_TOKEN") or load_config().get("upload_token") or EMBEDDED_UPLOAD_TOKEN or "").strip()
+    """새 관리자 ZIP의 내장 토큰을 사용하고, 그 ZIP에서 직접 입력한 값으로 바꿀 수 있다."""
+    env_token = os.environ.get("NAEJEON_UPLOAD_TOKEN", "").strip()
+    if env_token:
+        return env_token
+    cfg = load_config()
+    saved = (cfg.get("upload_token") or "").strip()
+    embedded = EMBEDDED_UPLOAD_TOKEN.strip()
+    if embedded and cfg.get("upload_token_package") != hashlib.sha256(embedded.encode()).hexdigest():
+        return embedded
+    return saved or embedded
 
 
 def set_upload_token(token):
     cfg = load_config()
     cfg["upload_token"] = (token or "").strip()
+    # 직접 입력한 값은 같은 설치 파일에서 유지한다. 새 토큰이 담긴 ZIP은 다시 우선한다.
+    cfg["upload_token_package"] = hashlib.sha256(EMBEDDED_UPLOAD_TOKEN.strip().encode()).hexdigest()
     save_config(cfg)
 
 

@@ -224,7 +224,7 @@ export default function MainGroupPage() {
       </div>
 
       {/* Tab Content */}
-      {tab === "players" && <PlayerStatsTab playerStats={playerStats} awards={awards} matchCount={group.matches.length} />}
+      {tab === "players" && <PlayerStatsTab playerStats={playerStats} awards={awards} matches={group.matches} />}
       {tab === "duos" && <DuoTab group={group} />}
       {tab === "rivalry" && <RivalryTab group={group} />}
       {tab === "matches" && (

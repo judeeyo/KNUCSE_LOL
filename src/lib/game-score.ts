@@ -72,7 +72,7 @@ export interface ScoreBreakdown {
 }
 
 /** 한 경기 선수 10명의 점수 계산. missing 은 수기 기록처럼 수집되지 않은 지표 */
-export function scorePlayers(players: PlayerStat[], minutes: number, missing?: Match["missing"]): (PlayerStat & { breakdown: ScoreBreakdown })[] {
+export function scorePlayers(players: PlayerStat[], minutes: number, missing?: Match["missing"], options?: { includeResult?: boolean }): (PlayerStat & { breakdown: ScoreBreakdown })[] {
   const team = (t: PlayerStat["team"]) => players.filter((p) => p.team === t);
   const sums = Object.fromEntries((["blue", "red"] as const).map((t) => {
     const tp = team(t);
@@ -120,7 +120,7 @@ export function scorePlayers(players: PlayerStat[], minutes: number, missing?: M
       laneAdj = clamp(((gold + xp) / 2) * 2.5, -LANE_PHASE_MAX, LANE_PHASE_MAX);
     }
 
-    const result = p.win ? RESULT_BONUS : -RESULT_BONUS;
+    const result = options?.includeResult === false ? 0 : (p.win ? RESULT_BONUS : -RESULT_BONUS);
     const score = clamp(5 + SCALE * perf + result + laneAdj, 0, 10);
     const killParticipation = t.kills > 0 ? ((p.kills + p.assists) / t.kills) * 100 : 0;
     return { ...p, killParticipation, mvpScore: Math.round(score * 10) / 10, breakdown: { metrics: values, laneAdj, result, perf } };

@@ -75,7 +75,7 @@ export function PlayerStatsTab({
   const eligible = showAll ? playerStats : qualified;
   // 최근 참가 보정: 한 달이 지나면 순위 점수를 조금씩 낮추고, 3개월 이상 미참여는 정렬과 무관하게 맨 아래
   const activity = new Map(eligible.map((p) => [p.nickname, activityOf(p.lastPlayedAt, now)]));
-  const rankScore = (p: PlayerStats) => p.totalScore * (activity.get(p.nickname)?.factor ?? 1);
+  const rankScore = (p: PlayerStats) => p.leaderboardScore * (activity.get(p.nickname)?.factor ?? 1);
   const valueOf = (p: PlayerStats) => (sortBy === "totalScore" ? rankScore(p) : (p[sortBy] as number));
   const sorted = [...eligible].sort((a, b) => {
     const ia = activity.get(a.nickname)?.inactive ? 1 : 0;
@@ -137,9 +137,9 @@ export function PlayerStatsTab({
                 <SortTh {...thProps} label="MVP/ACE" sortKey="mvpCount" />
                 <SortTh
                   {...thProps}
-                  label="점수"
+                  label="활약 점수"
                   sortKey="totalScore"
-                  title="그룹 내 백분위 가중합 (0~100): 승률(판수 보정) 30% + MVP/ACE 15% + KDA 10% + 킬관여 10% + 분당CS 10% + 시야 10% + 골드당 딜 10% + 판수 5%, 판수가 적으면 신뢰도 계수로 감점. 마지막 참가 후 한 달이 지나면 최대 15%까지 감점"
+                  title="포지션별 경기 활약 점수 (0~100). 전체 평균 60% + 최근 5경기 평균 40%. 양쪽 라인의 10·15분 자료가 있으면 골드·경험치 차이를 반영합니다. 적은 표본은 50점에 가깝게 보정하며, 마지막 참가 후 한 달이 지나면 최대 15% 감점합니다."
                 />
               </tr>
             </thead>
@@ -228,7 +228,7 @@ export function PlayerStatsTab({
                   <td className="text-center py-3 px-2">
                     <span
                       className="font-bold text-primary"
-                      title={act.factor < 1 ? `원점수 ${entry.totalScore.toFixed(1)} × ${act.factor.toFixed(2)} (마지막 참가 ${Math.floor(act.daysSince)}일 전)` : undefined}
+                      title={act.factor < 1 ? `원점수 ${entry.leaderboardScore.toFixed(1)} × ${act.factor.toFixed(2)} (마지막 참가 ${Math.floor(act.daysSince)}일 전)` : undefined}
                     >
                       {rankScore(entry).toFixed(1)}
                     </span>

@@ -1,3 +1,4 @@
+import { scorePlayers } from "./game-score";
 import type { Group, Match, PlayerStat, Lane } from "./types";
 
 // createdAt(ISO 문자열) 오름차순 비교 — 시간순에 의존하는 로직의 안정성 확보용
@@ -91,6 +92,7 @@ export interface PlayerStats {
   mvpCount: number;
   aceCount: number;
   totalScore: number;
+  leaderboardScore: number;
   champions: ChampionUsage[];
   laneStats: LaneUsage[];
   recentMatches: { win: boolean; date: string }[];
@@ -117,8 +119,17 @@ export interface ChampionUsage {
   avgAssists: number;
 }
 
+export function summarizeLeaderboardPerformance(scores: readonly number[]): number {
+  if (scores.length === 0) return 50;
+  const mean = (values: readonly number[]) => values.reduce((sum, score) => sum + score, 0) / values.length;
+  const performance = mean(scores) * 0.6 + mean(scores.slice(-5)) * 0.4;
+  const confidence = scores.length / (scores.length + 3);
+  return 50 + (performance * 10 - 50) * confidence;
+}
+
 export function buildPlayerStats(group: Group): PlayerStats[] {
   const map = new Map<string, PlayerStat[]>();
+  const performanceByPlayer = new Map<string, number[]>();
   const minutesMap = new Map<string, number>(); // nickname → 총 플레이 시간(분)
   const kpMap = new Map<string, number[]>(); // nickname → 경기별 킬관여율
 
@@ -126,6 +137,11 @@ export function buildPlayerStats(group: Group): PlayerStats[] {
   const orderedMatches = [...group.matches].sort(byCreatedAt);
   for (const match of orderedMatches) {
     const minutes = parseDurationMinutes(match.gameDuration);
+    for (const player of scorePlayers(match.players, minutes, match.missing, { includeResult: false })) {
+      const scores = performanceByPlayer.get(player.nickname) ?? [];
+      scores.push(player.mvpScore);
+      performanceByPlayer.set(player.nickname, scores);
+    }
     const teamKills = { blue: 0, red: 0 };
     for (const p of match.players) teamKills[p.team] += p.kills;
 
@@ -288,6 +304,7 @@ export function buildPlayerStats(group: Group): PlayerStats[] {
         mvpCount,
         aceCount,
         totalScore,
+        leaderboardScore: summarizeLeaderboardPerformance(performanceByPlayer.get(nickname) ?? []),
         champions,
         laneStats,
         recentMatches,

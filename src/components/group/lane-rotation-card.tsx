@@ -2,12 +2,21 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Check, RotateCw } from "lucide-react";
+import { BalancePairEditor, type BalancePair } from "./balance-pair-editor";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { LANE_LABEL } from "@/lib/profile";
 import { balanceRotation, existingRotationRound, MAX_ROTATION_ROUNDS, rotationPlayers, ROTATION_LANES, type RotationRound } from "@/lib/lane-rotation";
-import type { BalancerPlayer, BalanceResult } from "@/lib/stats";
+import { balancePairedTeams, type BalancerPlayer, type BalanceResult } from "@/lib/stats";
 import type { Match } from "@/lib/types";
+
+const MODES = [
+  { value: "auto", label: "자동 팀 편성" },
+  { value: "fixed", label: "팀 직접 지정" },
+  { value: "paired", label: "밸런스 지정" },
+] as const;
+
+type RotationMode = (typeof MODES)[number]["value"];
 
 export function LaneRotationCard({ players, labels, matches, imported }: {
   players: BalancerPlayer[];
@@ -16,7 +25,10 @@ export function LaneRotationCard({ players, labels, matches, imported }: {
   imported?: BalanceResult;
 }) {
   const [useImported, setUseImported] = useState(Boolean(imported));
-  const [fixed, setFixed] = useState(Boolean(imported));
+  const [mode, setMode] = useState<RotationMode>(imported ? "fixed" : "auto");
+  const [pairs, setPairs] = useState<BalancePair[]>([]);
+  const fixed = mode === "fixed";
+  const paired = mode === "paired";
   const [side, setSide] = useState<"blue" | "red">("blue");
   const [selected, setSelected] = useState<Map<string, "blue" | "red">>(() => new Map([
     ...(imported?.team1 ?? []).map(player => [player.nickname, "blue"] as const),
@@ -34,10 +46,21 @@ export function LaneRotationCard({ players, labels, matches, imported }: {
     if (timer.current !== null) clearTimeout(timer.current);
   }, []);
   const playerPool = useImported && imported ? [...new Map([...players, ...imported.team1, ...imported.team2].map(p => [p.nickname, p])).values()] : players;
-  const candidates = playerPool.filter(p => selected.has(p.nickname));
+  const pairNames = new Set(pairs.flat().filter(Boolean));
+  const candidates = playerPool.filter(p => paired ? pairNames.has(p.nickname) : selected.has(p.nickname));
   const blueCount = candidates.filter(p => selected.get(p.nickname) === "blue").length;
   const redCount = candidates.length - blueCount;
   const ready = fixed ? blueCount === 5 && redCount === 5 : candidates.length === 10;
+
+  function changeMode(next: RotationMode) {
+    if (mode === next) return;
+    setMode(next);
+    setSide("blue");
+    setUseImported(false);
+    setSelected(new Map());
+    setPairs([]);
+    setError(false);
+  }
 
   function togglePlayer(name: string) {
     const next = new Map(selected);
@@ -54,11 +77,16 @@ export function LaneRotationCard({ players, labels, matches, imported }: {
     timer.current = setTimeout(() => {
       const first = rounds[0];
       const pool = first ? [...first.blue, ...first.red] : rotationPlayers(candidates, matches);
-      const teams = !first && fixed ? {
+      const balanced = !first && paired ? balancePairedTeams(candidates, pairs)[0] : undefined;
+      const blueNames = new Set(balanced?.team1.map(p => p.nickname));
+      const teams = balanced ? {
+        blue: pool.filter(p => blueNames.has(p.nickname)),
+        red: pool.filter(p => !blueNames.has(p.nickname)),
+      } : !first && fixed ? {
         blue: pool.filter(p => selected.get(p.nickname) === "blue"),
         red: pool.filter(p => selected.get(p.nickname) === "red"),
       } : undefined;
-      const next = balanceRotation(pool, rounds, Math.random, teams);
+      const next = !first && paired && !balanced ? null : balanceRotation(pool, rounds, Math.random, teams);
       if (next) {
         setView(rounds.length);
         setRounds([...rounds, next]);
@@ -80,25 +108,29 @@ export function LaneRotationCard({ players, labels, matches, imported }: {
 
     {!round && <>
       <div role="group" aria-label="팀 지정 방식" className="flex flex-wrap gap-2">
-        <Button type="button" size="sm" aria-pressed={!fixed} variant={fixed ? "secondary" : "primary"} disabled={running} onClick={() => { if (fixed) { setFixed(false); setUseImported(false); setSelected(new Map()); } }}>자동 팀 편성</Button>
-        <Button type="button" size="sm" aria-pressed={fixed} variant={fixed ? "primary" : "secondary"} disabled={running} onClick={() => { if (!fixed) { setFixed(true); setSide("blue"); setSelected(new Map()); } }}>팀 직접 지정</Button>
+        {MODES.map(({ value, label }) => <Button key={value} type="button" size="sm" aria-pressed={mode === value}
+          variant={mode === value ? "primary" : "secondary"} disabled={running} onClick={() => changeMode(value)}>{label}</Button>)}
       </div>
-      {fixed ? <div role="group" aria-label="선수를 추가할 팀" className="flex flex-wrap gap-2">
-        <Button type="button" size="sm" aria-pressed={side === "blue"} variant={side === "blue" ? "primary" : "secondary"} disabled={running} onClick={() => setSide("blue")}>블루 {blueCount}/5</Button>
-        <Button type="button" size="sm" aria-pressed={side === "red"} variant={side === "red" ? "primary" : "secondary"} disabled={running} onClick={() => setSide("red")}>레드 {redCount}/5</Button>
-      </div> : <h3 className="text-sm font-semibold">참가자 {candidates.length}/10명</h3>}
-      <div role="group" aria-label="라인 돌리기 참가자" className="grid grid-cols-2 gap-1.5 sm:grid-cols-3 lg:grid-cols-4">
-        {playerPool.map(player => {
-          const name = player.nickname;
-          const active = selected.has(name);
-          return <button key={name} type="button" aria-pressed={active} disabled={running || (!active && (fixed ? (side === "blue" ? blueCount : redCount) >= 5 : candidates.length >= 10))}
-            onClick={() => togglePlayer(name)}
-            className={`flex min-h-11 min-w-0 items-center gap-1 rounded-lg border px-2 py-1.5 text-left text-xs disabled:opacity-40 ${active ? "border-primary bg-primary/15 text-ink" : "border-hairline text-ink-muted"}`}>
-            {active && <Check size={14} aria-hidden="true" className="shrink-0 text-primary" />}
-            <span className="min-w-0 [overflow-wrap:anywhere]">{labels[name] ?? name}{fixed && active && <span className={selected.get(name) === "blue" ? "ml-1 text-blue-300" : "ml-1 text-red-300"}>{selected.get(name) === "blue" ? "블루" : "레드"}</span>}</span>
-          </button>;
-        })}
-      </div>
+      {paired ? <fieldset disabled={running} className="min-w-0">
+        <BalancePairEditor players={playerPool} pairs={pairs} labels={labels} onChange={setPairs} showAutoPair={false} />
+      </fieldset> : <>
+        {fixed ? <div role="group" aria-label="선수를 추가할 팀" className="flex flex-wrap gap-2">
+          <Button type="button" size="sm" aria-pressed={side === "blue"} variant={side === "blue" ? "primary" : "secondary"} disabled={running} onClick={() => setSide("blue")}>블루 {blueCount}/5</Button>
+          <Button type="button" size="sm" aria-pressed={side === "red"} variant={side === "red" ? "primary" : "secondary"} disabled={running} onClick={() => setSide("red")}>레드 {redCount}/5</Button>
+        </div> : <h3 className="text-sm font-semibold">참가자 {candidates.length}/10명</h3>}
+        <div role="group" aria-label="라인 돌리기 참가자" className="grid grid-cols-2 gap-1.5 sm:grid-cols-3 lg:grid-cols-4">
+          {playerPool.map(player => {
+            const name = player.nickname;
+            const active = selected.has(name);
+            return <button key={name} type="button" aria-pressed={active} disabled={running || (!active && (fixed ? (side === "blue" ? blueCount : redCount) >= 5 : candidates.length >= 10))}
+              onClick={() => togglePlayer(name)}
+              className={`flex min-h-11 min-w-0 items-center gap-1 rounded-lg border px-2 py-1.5 text-left text-xs disabled:opacity-40 ${active ? "border-primary bg-primary/15 text-ink" : "border-hairline text-ink-muted"}`}>
+              {active && <Check size={14} aria-hidden="true" className="shrink-0 text-primary" />}
+              <span className="min-w-0 [overflow-wrap:anywhere]">{labels[name] ?? name}{fixed && active && <span className={selected.get(name) === "blue" ? "ml-1 text-blue-300" : "ml-1 text-red-300"}>{selected.get(name) === "blue" ? "블루" : "레드"}</span>}</span>
+            </button>;
+          })}
+        </div>
+      </>}
     </>}
 
     {round && <>
@@ -144,14 +176,15 @@ export function LaneRotationCard({ players, labels, matches, imported }: {
       {rounds.length < MAX_ROTATION_ROUNDS && <Button type="button" className="min-h-11"
         disabled={running || (!round && !ready)} onClick={nextRound}>
         {round && <RotateCw size={16} aria-hidden="true" />}
-        {running ? "편성 중…" : round ? `라인 돌리기 · 다음 ${rounds.length + 1}판` : fixed ? "라인만 짜기" : "팀과 라인 짜기"}
+        {running ? "편성 중…" : round ? `라인 돌리기 · 다음 ${rounds.length + 1}판` : fixed ? "라인만 짜기" : paired ? "밸런스로 팀과 라인 짜기" : "팀과 라인 짜기"}
       </Button>}
-      {!round && candidates.length < 10 && <span className="text-xs text-ink-muted">{10 - candidates.length}명 더 선택해 주세요.</span>}
+      {!round && !paired && candidates.length < 10 && <span className="text-xs text-ink-muted">{10 - candidates.length}명 더 선택해 주세요.</span>}
       {rounds.length === MAX_ROTATION_ROUNDS && <span className="text-sm font-semibold">{MAX_ROTATION_ROUNDS}판 편성 완료</span>}
       {round && <Button type="button" className="min-h-11" variant="secondary" disabled={running} onClick={() => {
         setRounds([]);
         setUseImported(false);
         setSelected(new Map());
+        setPairs([]);
         setView(0);
         setError(false);
       }}>새 편성</Button>}

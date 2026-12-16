@@ -14,11 +14,12 @@ const EMPTY: BalancePair[] = Array.from({ length: 5 }, () => ["", ""]);
  * 드롭다운 10개 대신 한 화면에서 남은 선수·만든 짝이 다 보이게 했다.
  * "점수순 자동 짝"은 이미 만든 짝은 두고 남은 선수만 점수 순 이웃끼리 묶는다.
  */
-export function BalancePairEditor({ players, pairs, onChange, labels }: {
+export function BalancePairEditor({ players, pairs, onChange, labels, showAutoPair = true }: {
   players: BalancerPlayer[];
   pairs: BalancePair[];
   onChange: (pairs: BalancePair[]) => void;
   labels: Record<string, string>;
+  showAutoPair?: boolean;
 }) {
   const [picked, setPicked] = useState<string | null>(null);
   const done = pairs.filter(([a, b]) => a && b);
@@ -46,10 +47,10 @@ export function BalancePairEditor({ players, pairs, onChange, labels }: {
           밸런스 짝 <span className="text-primary">{done.length}</span>/5
         </h3>
         <div className="flex gap-1.5">
-          <button type="button" disabled={unassigned.length === 0} onClick={() => { commit([...done, ...suggestPairs(unassigned)]); setPicked(null); }}
+          {showAutoPair && <button type="button" disabled={unassigned.length === 0} onClick={() => { commit([...done, ...suggestPairs(unassigned)]); setPicked(null); }}
             className="inline-flex items-center gap-1 rounded-md border border-primary/40 bg-primary/10 px-2.5 py-1.5 text-xs text-primary-hover hover:bg-primary/20 cursor-pointer disabled:opacity-40 disabled:cursor-default">
             <Sparkles size={13} /> {done.length ? "남은 선수 자동 짝" : "점수순 자동 짝"}
-          </button>
+          </button>}
           {done.length > 0 && (
             <button type="button" onClick={() => { commit([]); setPicked(null); }}
               className="inline-flex items-center gap-1 rounded-md border border-hairline px-2.5 py-1.5 text-xs text-ink-subtle hover:text-ink cursor-pointer">
@@ -59,7 +60,7 @@ export function BalancePairEditor({ players, pairs, onChange, labels }: {
         </div>
       </div>
 
-      {unassigned.length > 0 && (
+      {done.length < EMPTY.length && unassigned.length > 0 && (
         <div className="space-y-2">
           <p className="text-xs text-ink-subtle break-keep" aria-live="polite">
             {pickedLabel

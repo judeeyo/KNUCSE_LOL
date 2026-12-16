@@ -4,7 +4,6 @@ import { parsePastedPairs } from "@/lib/pasted-pairs";
 import { estimateRatings, tierEvidence, RATING_VERSION } from "@/lib/rating-model";
 import { useState, useMemo, useRef, useEffect } from "react";
 import { analyzeTeams, buildHistoryIndex, type TeamAnalysis } from "@/lib/team-analysis";
-import { LaneRotationCard } from "./lane-rotation-card";
 import { BalancePairEditor, type BalancePair } from "./balance-pair-editor";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -62,7 +61,7 @@ const MAX_OPTIONS = 3;
 /** 버튼을 누른 뒤 "계산 중" 표시를 보여 주는 최소 시간. 계산은 즉시 끝나지만 눌렸다는 느낌을 주기 위함 */
 const RUN_FEEDBACK_MS = 450;
 
-export function BalanceTab({ playerStats, group, initialMode = "auto" }: { playerStats: PlayerStats[]; group: Group; initialMode?: "auto" | "paired" }) {
+export function BalanceTab({ playerStats, group, initialMode = "auto", onRotateTeams }: { playerStats: PlayerStats[]; group: Group; initialMode?: "auto" | "paired"; onRotateTeams?: (result: BalanceResult) => void }) {
   const [ratingMethod, setRatingMethod] = useState<"legacy" | "context">("legacy");
   const [mode, setMode] = useState<"auto" | "paired">(initialMode);
   const [pairText, setPairText] = useState("");
@@ -215,7 +214,6 @@ export function BalanceTab({ playerStats, group, initialMode = "auto" }: { playe
 
   return (
     <div className="space-y-6">
-      <LaneRotationCard players={allPlayers} selected={selected} labels={labels} matches={group.matches} onToggle={togglePlayer} />
       <Card className="space-y-3">
         <label className="block text-sm font-semibold" htmlFor="rating-method">점수 모델</label>
         <select id="rating-method" value={ratingMethod} className="w-full rounded-lg border border-hairline bg-surface-1 p-3 text-sm"
@@ -526,6 +524,11 @@ export function BalanceTab({ playerStats, group, initialMode = "auto" }: { playe
             </div>
           )}
 
+          {onRotateTeams && result.team1.length === 5 && result.team2.length === 5 && (
+            <Button type="button" variant="secondary" onClick={() => onRotateTeams(result)}>
+              <Shuffle size={16} aria-hidden="true" /> 이 팀으로 라인 돌리기
+            </Button>
+          )}
           <CopyLineup key={optionIdx} result={result} optionNumber={optionIdx + 1} />
           {analysis && <VerdictCard analysis={analysis} />}
 

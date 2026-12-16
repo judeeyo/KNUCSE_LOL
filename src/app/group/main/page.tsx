@@ -3,10 +3,12 @@
 import { useEffect, useState, useMemo, useCallback, useRef } from "react";
 import Link from "next/link";
 import { getGroup, deleteMatch as deleteMatchApi } from "@/lib/store";
-import { buildPlayerStats, computeAwards } from "@/lib/stats";
+import { buildPlayerStats, computeAwards, getBalancerPlayers, type BalanceResult } from "@/lib/stats";
 import { Button } from "@/components/ui/button";
 import { PlayerStatsTab } from "@/components/group/player-stats-tab";
 import { MatchHistoryTab } from "@/components/group/match-history-tab";
+import { LaneRotationCard } from "@/components/group/lane-rotation-card";
+import { tierEvidence } from "@/lib/rating-model";
 import { BalanceTab } from "@/components/group/balance-tab";
 import { PlayerInfoTab } from "@/components/group/player-info-tab";
 import { DuoTab } from "@/components/group/duo-tab";
@@ -19,6 +21,7 @@ import {
   Users,
   Gamepad2,
   Scale,
+  Shuffle,
   UserCog,
   Handshake,
   Download,
@@ -29,9 +32,10 @@ import {
 } from "lucide-react";
 import type { Group } from "@/lib/types";
 
-type Tab = "players" | "duos" | "rivalry" | "matches" | "info" | "balance";
+type Tab = "rotation" | "players" | "duos" | "rivalry" | "matches" | "info" | "balance";
 
 const TABS: { key: Tab; label: string; icon: React.ReactNode; lab?: boolean }[] = [
+  { key: "rotation", label: "랜덤 라인(베타)", icon: <Shuffle size={16} /> },
   { key: "players", label: "선수별 성적", icon: <Users size={16} /> },
   { key: "duos", label: "듀오 상성", icon: <Handshake size={16} /> },
   { key: "rivalry", label: "라이벌", icon: <RivalIcon size={16} />, lab: true },
@@ -44,15 +48,17 @@ const CACHE_KEY = "naejeon-group-cache-v1";
 
 export default function MainGroupPage() {
   const [group, setGroup] = useState<Group | null>(null);
-  const [tab, setTabState] = useState<Tab>("players");
+  const [tab, setTabState] = useState<Tab>("rotation");
   // 지금 보는 탭을 주소(?tab=)에 남겨 두어, 상세에서 뒤로 오거나 새로고침해도 같은 탭이 열리게 한다
   const setTab = useCallback((t: Tab) => {
     setTabState(t);
     const url = new URL(window.location.href);
-    if (t === "players") url.searchParams.delete("tab");
+    if (t === "rotation") url.searchParams.delete("tab");
     else url.searchParams.set("tab", t);
     window.history.replaceState(window.history.state, "", url.pathname + url.search);
   }, []);
+  const [rotationImport, setRotationImport] = useState<{ id: number; result: BalanceResult }>();
+  const [ratingAsOf] = useState(() => Date.now());
   const [restored, setRestored] = useState(false);
   const [loading, setLoading] = useState(true);
   const [showManual, setShowManual] = useState(false);
@@ -137,6 +143,18 @@ export default function MainGroupPage() {
 
   const playerStats = useMemo(() => (group ? buildPlayerStats(group) : []), [group]);
   const awards = useMemo(() => (group ? computeAwards(group) : []), [group]);
+
+  const rotationPlayers = useMemo(() => {
+    if (!group) return [];
+    const tiers: Record<string, string> = {};
+    for (const player of playerStats) {
+      const best = tierEvidence(group, player.nickname, ratingAsOf, true);
+      if (best.priority === 3 && best.tier) tiers[player.nickname] = best.tier;
+    }
+    return getBalancerPlayers(playerStats, tiers);
+  }, [group, playerStats, ratingAsOf]);
+  const rotationLabels = useMemo(() => Object.fromEntries((group?.members ?? []).flatMap(member =>
+    member.realName ? [[member.nickname, `${member.realName}(${member.nickname})`]] : [])), [group]);
 
   const handleDeleteMatch = async (matchId: string) => {
     try {
@@ -224,6 +242,10 @@ export default function MainGroupPage() {
       </div>
 
       {/* Tab Content */}
+      <div hidden={tab !== "rotation"}>
+        <LaneRotationCard key={rotationImport?.id ?? 0} players={rotationPlayers} labels={rotationLabels}
+          matches={group.matches} imported={rotationImport?.result} />
+      </div>
       {tab === "players" && <PlayerStatsTab playerStats={playerStats} awards={awards} matchCount={group.matches.length} />}
       {tab === "duos" && <DuoTab group={group} />}
       {tab === "rivalry" && <RivalryTab group={group} />}
@@ -245,7 +267,10 @@ export default function MainGroupPage() {
           onUpdate={loadData}
         />
       )}
-      {tab === "balance" && <BalanceTab playerStats={playerStats} group={group} />}
+      {tab === "balance" && <BalanceTab playerStats={playerStats} group={group} onRotateTeams={(result) => {
+        setRotationImport(previous => ({ id: (previous?.id ?? 0) + 1, result }));
+        setTab("rotation");
+      }} />}
 
       {/* 수집기 메뉴얼 */}
       <Modal open={showManual} onClose={() => setShowManual(false)} title="수집기 사용법" className="max-w-2xl">

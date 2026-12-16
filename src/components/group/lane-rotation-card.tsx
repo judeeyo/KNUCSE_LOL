@@ -5,18 +5,27 @@ import { Check, RotateCw } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { LANE_LABEL } from "@/lib/profile";
-import { balanceRotation, rotationPlayers, ROTATION_LANES, type RotationRound } from "@/lib/lane-rotation";
-import type { BalancerPlayer } from "@/lib/stats";
+import { balanceRotation, existingRotationRound, MAX_ROTATION_ROUNDS, rotationPlayers, ROTATION_LANES, type RotationRound } from "@/lib/lane-rotation";
+import type { BalancerPlayer, BalanceResult } from "@/lib/stats";
 import type { Match } from "@/lib/types";
 
-export function LaneRotationCard({ players, selected, labels, matches, onToggle }: {
+export function LaneRotationCard({ players, labels, matches, imported }: {
   players: BalancerPlayer[];
-  selected: Set<string>;
   labels: Record<string, string>;
   matches: Match[];
-  onToggle: (nickname: string) => void;
+  imported?: BalanceResult;
 }) {
-  const [rounds, setRounds] = useState<RotationRound[]>([]);
+  const [useImported, setUseImported] = useState(Boolean(imported));
+  const [fixed, setFixed] = useState(Boolean(imported));
+  const [side, setSide] = useState<"blue" | "red">("blue");
+  const [selected, setSelected] = useState<Map<string, "blue" | "red">>(() => new Map([
+    ...(imported?.team1 ?? []).map(player => [player.nickname, "blue"] as const),
+    ...(imported?.team2 ?? []).map(player => [player.nickname, "red"] as const),
+  ]));
+  const [rounds, setRounds] = useState<RotationRound[]>(() => {
+    const first = imported && existingRotationRound(imported.team1, imported.team2, matches);
+    return first ? [first] : [];
+  });
   const [view, setView] = useState(0);
   const [error, setError] = useState(false);
   const [running, setRunning] = useState(false);
@@ -24,7 +33,18 @@ export function LaneRotationCard({ players, selected, labels, matches, onToggle 
   useEffect(() => () => {
     if (timer.current !== null) clearTimeout(timer.current);
   }, []);
-  const candidates = players.filter(p => selected.has(p.nickname));
+  const playerPool = useImported && imported ? [...new Map([...players, ...imported.team1, ...imported.team2].map(p => [p.nickname, p])).values()] : players;
+  const candidates = playerPool.filter(p => selected.has(p.nickname));
+  const blueCount = candidates.filter(p => selected.get(p.nickname) === "blue").length;
+  const redCount = candidates.length - blueCount;
+  const ready = fixed ? blueCount === 5 && redCount === 5 : candidates.length === 10;
+
+  function togglePlayer(name: string) {
+    const next = new Map(selected);
+    if (next.has(name)) next.delete(name);
+    else next.set(name, fixed ? side : "blue");
+    setSelected(next);
+  }
   const round = rounds[view];
 
   function nextRound() {
@@ -34,7 +54,11 @@ export function LaneRotationCard({ players, selected, labels, matches, onToggle 
     timer.current = setTimeout(() => {
       const first = rounds[0];
       const pool = first ? [...first.blue, ...first.red] : rotationPlayers(candidates, matches);
-      const next = balanceRotation(pool, rounds);
+      const teams = !first && fixed ? {
+        blue: pool.filter(p => selected.get(p.nickname) === "blue"),
+        red: pool.filter(p => selected.get(p.nickname) === "red"),
+      } : undefined;
+      const next = balanceRotation(pool, rounds, Math.random, teams);
       if (next) {
         setView(rounds.length);
         setRounds([...rounds, next]);
@@ -49,22 +73,29 @@ export function LaneRotationCard({ players, selected, labels, matches, onToggle 
   return <Card className="space-y-4 border-primary/40">
     <header>
       <h2 className="flex flex-wrap items-center gap-2 text-lg font-bold text-ink">
-        3판 라인 돌리기 <span className="rounded border border-primary/40 px-1.5 py-0.5 text-xs font-medium text-primary">BETA</span>
+        랜덤 라인
       </h2>
-      <p className="mt-1 break-keep text-sm text-ink-muted">종합점수로 5대5 팀을 나눕니다. 팀은 3판 동안 고정하고, 라인은 앞선 판과 겹치지 않게 섞습니다.</p>
+      <p className="mt-1 break-keep text-sm text-ink-muted">팀을 고정하고 최대 {MAX_ROTATION_ROUNDS}판을 편성합니다. 선수마다 각 라인은 한 번만 배정됩니다.</p>
     </header>
 
     {!round && <>
-      <h3 className="text-sm font-semibold">참가자 {candidates.length}/10명</h3>
+      <div role="group" aria-label="팀 지정 방식" className="flex flex-wrap gap-2">
+        <Button type="button" size="sm" aria-pressed={!fixed} variant={fixed ? "secondary" : "primary"} disabled={running} onClick={() => { if (fixed) { setFixed(false); setUseImported(false); setSelected(new Map()); } }}>자동 팀 편성</Button>
+        <Button type="button" size="sm" aria-pressed={fixed} variant={fixed ? "primary" : "secondary"} disabled={running} onClick={() => { if (!fixed) { setFixed(true); setSide("blue"); setSelected(new Map()); } }}>팀 직접 지정</Button>
+      </div>
+      {fixed ? <div role="group" aria-label="선수를 추가할 팀" className="flex flex-wrap gap-2">
+        <Button type="button" size="sm" aria-pressed={side === "blue"} variant={side === "blue" ? "primary" : "secondary"} disabled={running} onClick={() => setSide("blue")}>블루 {blueCount}/5</Button>
+        <Button type="button" size="sm" aria-pressed={side === "red"} variant={side === "red" ? "primary" : "secondary"} disabled={running} onClick={() => setSide("red")}>레드 {redCount}/5</Button>
+      </div> : <h3 className="text-sm font-semibold">참가자 {candidates.length}/10명</h3>}
       <div role="group" aria-label="라인 돌리기 참가자" className="grid grid-cols-2 gap-1.5 sm:grid-cols-3 lg:grid-cols-4">
-        {players.map(player => {
+        {playerPool.map(player => {
           const name = player.nickname;
           const active = selected.has(name);
-          return <button key={name} type="button" aria-pressed={active} disabled={running || (!active && candidates.length >= 10)}
-            onClick={() => onToggle(name)}
+          return <button key={name} type="button" aria-pressed={active} disabled={running || (!active && (fixed ? (side === "blue" ? blueCount : redCount) >= 5 : candidates.length >= 10))}
+            onClick={() => togglePlayer(name)}
             className={`flex min-h-11 min-w-0 items-center gap-1 rounded-lg border px-2 py-1.5 text-left text-xs disabled:opacity-40 ${active ? "border-primary bg-primary/15 text-ink" : "border-hairline text-ink-muted"}`}>
             {active && <Check size={14} aria-hidden="true" className="shrink-0 text-primary" />}
-            <span className="min-w-0 [overflow-wrap:anywhere]">{labels[name] ?? name}</span>
+            <span className="min-w-0 [overflow-wrap:anywhere]">{labels[name] ?? name}{fixed && active && <span className={selected.get(name) === "blue" ? "ml-1 text-blue-300" : "ml-1 text-red-300"}>{selected.get(name) === "blue" ? "블루" : "레드"}</span>}</span>
           </button>;
         })}
       </div>
@@ -72,13 +103,13 @@ export function LaneRotationCard({ players, selected, labels, matches, onToggle 
 
     {round && <>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span role="status" className="text-sm font-semibold">팀 고정 · {rounds.length}/3판 편성</span>
+        <span role="status" className="text-sm font-semibold">팀 고정 · {rounds.length}/{MAX_ROTATION_ROUNDS}판 편성</span>
         <div role="group" aria-label="편성된 경기" className="flex flex-wrap gap-1">
           {rounds.map((_, i) => <Button key={i} type="button" size="sm" variant={view === i ? "primary" : "secondary"}
             className="min-h-11" aria-pressed={view === i} onClick={() => setView(i)}>{i + 1}판</Button>)}
         </div>
       </div>
-      <p className="text-xs text-ink-muted">이 3판은 1판을 짤 때의 참가자와 점수를 사용합니다. 새 참가자나 점수 설정을 쓰려면 새 편성을 눌러 주세요.</p>
+      <p className="text-xs text-ink-muted">첫 판의 팀과 점수를 사용합니다.</p>
       <p className="text-sm tabular-nums text-ink-muted">
         종합점수 합계 · <span className="text-blue-300">블루 {(round.blue.reduce((sum, p) => sum + p.overall, 0) / 100).toFixed(2)}</span>
         {" / "}<span className="text-red-300">레드 {(round.red.reduce((sum, p) => sum + p.overall, 0) / 100).toFixed(2)}</span>
@@ -110,15 +141,18 @@ export function LaneRotationCard({ players, selected, labels, matches, onToggle 
     </>}
 
     <div className="flex flex-wrap items-center gap-2">
-      {rounds.length < 3 && <Button type="button" className="min-h-11"
-        disabled={running || (!round && candidates.length !== 10)} onClick={nextRound}>
+      {rounds.length < MAX_ROTATION_ROUNDS && <Button type="button" className="min-h-11"
+        disabled={running || (!round && !ready)} onClick={nextRound}>
         {round && <RotateCw size={16} aria-hidden="true" />}
-        {running ? "편성 중…" : round ? `라인 돌리기 · 다음 ${rounds.length + 1}판` : "팀과 라인 짜기"}
+        {running ? "편성 중…" : round ? `라인 돌리기 · 다음 ${rounds.length + 1}판` : fixed ? "라인만 짜기" : "팀과 라인 짜기"}
       </Button>}
       {!round && candidates.length < 10 && <span className="text-xs text-ink-muted">{10 - candidates.length}명 더 선택해 주세요.</span>}
-      {rounds.length === 3 && <span className="text-sm font-semibold">3판 편성 완료</span>}
+      {rounds.length === MAX_ROTATION_ROUNDS && <span className="text-sm font-semibold">{MAX_ROTATION_ROUNDS}판 편성 완료</span>}
       {round && <Button type="button" className="min-h-11" variant="secondary" disabled={running} onClick={() => {
         setRounds([]);
+        setUseImported(false);
+        setSelected(new Map());
+        setView(0);
         setError(false);
       }}>새 편성</Button>}
     </div>

@@ -2,7 +2,10 @@ import type { BalancerPlayer } from "./stats";
 import type { Lane, Match } from "./types";
 
 export const ROTATION_LANES = ["top", "jungle", "mid", "adc", "support"] as const;
+export const MAX_ROTATION_ROUNDS = ROTATION_LANES.length;
+
 type RotationPlayer = { nickname: string; overall: number; scores: Record<Lane, number> };
+type FixedTeams = Pick<RotationRound, "blue" | "red">;
 type Round = { blue: RotationPlayer[]; red: RotationPlayer[]; gaps: number[] };
 export type RotationRound = Round;
 
@@ -28,10 +31,18 @@ export function rotationPlayers(players: BalancerPlayer[], matches: Match[]): Ro
   });
 }
 
+export function existingRotationRound(blue: BalancerPlayer[], red: BalancerPlayer[], matches: Match[]): RotationRound | null {
+  const ordered = (team: BalancerPlayer[]) => ROTATION_LANES.map(lane => team.find(player => player.assignedLane === lane));
+  const orderedBlue = ordered(blue);
+  const orderedRed = ordered(red);
+  if (!orderedBlue.every(p => p !== undefined) || !orderedRed.every(p => p !== undefined)) return null;
+  return rotationRound(rotationPlayers(orderedBlue, matches), rotationPlayers(orderedRed, matches));
+}
+
 export function balanceRotation(
-  players: RotationPlayer[], history: RotationRound[] = [], random = Math.random,
+  players: RotationPlayer[], history: RotationRound[] = [], random = Math.random, fixed?: FixedTeams,
 ): RotationRound | null {
-  if (players.length !== 10 || new Set(players.map(p => p.nickname)).size !== 10 || history.length >= 3) return null;
+  if (players.length !== 10 || new Set(players.map(p => p.nickname)).size !== 10 || history.length >= MAX_ROTATION_ROUNDS) return null;
 
   const used = new Map<string, number>();
   for (const round of history) {
@@ -45,8 +56,13 @@ export function balanceRotation(
     return available[Math.floor(random() * available.length)]?.map(i => team[i]);
   };
 
-  let blueTeam = history[0]?.blue;
-  let redTeam = history[0]?.red;
+  let blueTeam = history[0]?.blue ?? fixed?.blue;
+  let redTeam = history[0]?.red ?? fixed?.red;
+  if (fixed) {
+    const names = new Set([...fixed.blue, ...fixed.red].map(p => p.nickname));
+    if (fixed.blue.length !== 5 || fixed.red.length !== 5 || names.size !== 10 ||
+      players.some(p => !names.has(p.nickname))) return null;
+  }
   if (!blueTeam || !redTeam) {
     const total = players.reduce((sum, p) => sum + p.overall, 0);
     let bestGap = Infinity;
@@ -66,6 +82,10 @@ export function balanceRotation(
   const blue = assign(blueTeam);
   const red = assign(redTeam);
   if (!blue || !red) return null;
+  return rotationRound(blue, red);
+}
+
+function rotationRound(blue: RotationPlayer[], red: RotationPlayer[]): RotationRound {
   const gaps = ROTATION_LANES.map((lane, i) => Math.abs(blue[i].scores[lane] - red[i].scores[lane]));
   return { blue, red, gaps };
 }

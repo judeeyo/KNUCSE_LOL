@@ -232,8 +232,7 @@ export function buildPlayerStats(group: Group): PlayerStats[] {
             winRate: (lWins / ls.length) * 100,
             avgKda: lDeaths === 0 ? (lKills + lAssists) * 1.2 : (lKills + lAssists) / lDeaths,
           };
-        })
-        .sort((a, b) => b.games - a.games);
+        });
 
       // Recent matches (last 10)
       const matchDates = new Map<string, string>();

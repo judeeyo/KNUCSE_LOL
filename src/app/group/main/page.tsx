@@ -34,26 +34,28 @@ import type { Group } from "@/lib/types";
 
 type Tab = "rotation" | "players" | "duos" | "rivalry" | "matches" | "info" | "balance";
 
+const DEFAULT_TAB: Tab = "players";
+
 const TABS: { key: Tab; label: string; icon: React.ReactNode; lab?: boolean }[] = [
-  { key: "rotation", label: "랜덤 라인(베타)", icon: <Shuffle size={16} /> },
   { key: "players", label: "선수별 성적", icon: <Users size={16} /> },
   { key: "duos", label: "듀오 상성", icon: <Handshake size={16} /> },
   { key: "rivalry", label: "라이벌", icon: <RivalIcon size={16} />, lab: true },
   { key: "matches", label: "매치 기록", icon: <Gamepad2 size={16} /> },
   { key: "info", label: "선수 정보", icon: <UserCog size={16} /> },
   { key: "balance", label: "팀 밸런스", icon: <Scale size={16} /> },
+  { key: "rotation", label: "랜덤 라인(베타)", icon: <Shuffle size={16} /> },
 ];
 
 const CACHE_KEY = "naejeon-group-cache-v1";
 
 export default function MainGroupPage() {
   const [group, setGroup] = useState<Group | null>(null);
-  const [tab, setTabState] = useState<Tab>("rotation");
+  const [tab, setTabState] = useState<Tab>(DEFAULT_TAB);
   // 지금 보는 탭을 주소(?tab=)에 남겨 두어, 상세에서 뒤로 오거나 새로고침해도 같은 탭이 열리게 한다
   const setTab = useCallback((t: Tab) => {
     setTabState(t);
     const url = new URL(window.location.href);
-    if (t === "rotation") url.searchParams.delete("tab");
+    if (t === DEFAULT_TAB) url.searchParams.delete("tab");
     else url.searchParams.set("tab", t);
     window.history.replaceState(window.history.state, "", url.pathname + url.search);
   }, []);

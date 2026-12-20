@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { ReplayLinks, ViewLink, useReplays } from "@/components/group/replay-links";
+import type { Replay } from "@/lib/replay-index";
 import { useParams, useRouter } from "next/navigation";
 import { getMatchInContext, updateMatch, deleteMatch, setMatchExcluded } from "@/lib/store";
 import { Card } from "@/components/ui/card";
@@ -25,6 +27,7 @@ const LANE_LABEL: Record<string, string> = {
 
 export default function MatchDetailPage() {
   const params = useParams();
+  const index = useReplays();
   const router = useRouter();
   const [match, setMatch] = useState<Match | null>(null);
   const [members, setMembers] = useState<Member[]>([]);
@@ -94,6 +97,7 @@ export default function MatchDetailPage() {
     );
   }
 
+  const replay = index[match.gameId ?? ""];
   const blue = match.players.filter((p) => p.team === "blue");
   const red = match.players.filter((p) => p.team === "red");
   const blueWin = blue.length > 0 && blue[0].win;
@@ -268,6 +272,7 @@ export default function MatchDetailPage() {
             </div>
           </div>
 
+          {!editing && <ReplayLinks roster={match.players} game={match.gameId} replay={replay} />}
           {match.bans && (match.bans.blue.length > 0 || match.bans.red.length > 0) && (
             <div className="flex flex-wrap items-center justify-center gap-x-6 gap-y-2 mt-5">
               <div className="flex items-center gap-1.5">
@@ -317,13 +322,13 @@ export default function MatchDetailPage() {
         </div>
       </Card>
 
-      <TeamSection team="blue" objectives={match.objectives?.blue} players={editing ? editPlayers.filter(p => p.team === "blue") : blue} win={blueWin} maxDamage={maxDamage} maxTaken={maxTaken} maxGold={maxGold} getRealName={getMemberRealName} editing={editing} onUpdate={editing ? (idx, field, val) => {
+      <TeamSection game={match.gameId} replay={replay} team="blue" objectives={match.objectives?.blue} players={editing ? editPlayers.filter(p => p.team === "blue") : blue} win={blueWin} maxDamage={maxDamage} maxTaken={maxTaken} maxGold={maxGold} getRealName={getMemberRealName} editing={editing} onUpdate={editing ? (idx, field, val) => {
         const blueIdxMap = editPlayers.map((p, i) => p.team === "blue" ? i : -1).filter(i => i !== -1);
         const realIdx = blueIdxMap[idx];
         if (realIdx !== undefined) setEditPlayers(prev => { const next = [...prev]; next[realIdx] = { ...next[realIdx], [field]: val }; return next; });
       } : undefined} />
       <div className="my-4" />
-      <TeamSection team="red" objectives={match.objectives?.red} players={editing ? editPlayers.filter(p => p.team === "red") : red} win={!blueWin} maxDamage={maxDamage} maxTaken={maxTaken} maxGold={maxGold} getRealName={getMemberRealName} editing={editing} onUpdate={editing ? (idx, field, val) => {
+      <TeamSection game={match.gameId} replay={replay} team="red" objectives={match.objectives?.red} players={editing ? editPlayers.filter(p => p.team === "red") : red} win={!blueWin} maxDamage={maxDamage} maxTaken={maxTaken} maxGold={maxGold} getRealName={getMemberRealName} editing={editing} onUpdate={editing ? (idx, field, val) => {
         const redIdxMap = editPlayers.map((p, i) => p.team === "red" ? i : -1).filter(i => i !== -1);
         const realIdx = redIdxMap[idx];
         if (realIdx !== undefined) setEditPlayers(prev => { const next = [...prev]; next[realIdx] = { ...next[realIdx], [field]: val }; return next; });
@@ -339,7 +344,8 @@ export default function MatchDetailPage() {
   );
 }
 
-function TeamSection({ team, objectives, players, win, maxDamage, maxTaken, maxGold, getRealName, editing, onUpdate }: {
+function TeamSection({ game, replay, team, objectives, players, win, maxDamage, maxTaken, maxGold, getRealName, editing, onUpdate }: {
+  game?: string; replay?: Replay;
   team: "blue" | "red"; objectives?: TeamObjectives; players: PlayerStat[]; win: boolean;
   maxDamage: number; maxTaken: number; maxGold: number;
   getRealName: (n: string) => string | undefined;
@@ -410,6 +416,7 @@ function TeamSection({ team, objectives, players, win, maxDamage, maxTaken, maxG
                       ) : (
                         <span>{p.champion}</span>
                       )}
+                      {!editing && <ViewLink p={p} game={game} replay={replay} />}
                       {p.lane && <span className="whitespace-nowrap">{LANE_EMOJI[p.lane]} {LANE_LABEL[p.lane]}</span>}
                     </div>
                   </div>

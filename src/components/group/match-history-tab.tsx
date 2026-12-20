@@ -1,5 +1,7 @@
 "use client";
 
+import { ReplayLinks, useReplays } from "./replay-links";
+import type { Replay } from "@/lib/replay-index";
 import { useRouter } from "next/navigation";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -21,6 +23,7 @@ export function MatchHistoryTab({
   onOpen?: () => void;
 }) {
   const router = useRouter();
+  const index = useReplays();
   const reversed = [...matches].reverse();
 
   if (matches.length === 0) {
@@ -73,6 +76,7 @@ export function MatchHistoryTab({
             {dateMatches.map((match) => (
               <MatchCard
                 key={match.id}
+                replay={index[match.gameId ?? ""]}
                 match={match}
                 onDelete={onDelete}
                 onClick={() => {
@@ -89,10 +93,12 @@ export function MatchHistoryTab({
 }
 
 function MatchCard({
+  replay,
   match,
   onDelete,
   onClick,
 }: {
+  replay?: Replay;
   match: Match;
   onDelete: (matchId: string) => void;
   onClick: () => void;
@@ -160,6 +166,7 @@ function MatchCard({
           </div>
         </div>
 
+        {replay && <div className="mb-3"><ReplayLinks game={match.gameId} replay={replay} /></div>}
         {/* Score row — 좁은 화면에서는 블루/레드를 위아래로 쌓는다 */}
         <div className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-3">
           {/* Blue side */}

@@ -133,7 +133,7 @@ export default function PlayerPage() {
             {member?.realName && <span className="text-sm text-ink-subtle">({member.realName})</span>}
             {act.inactive && (
               <span className="text-[11px] font-semibold text-mvp border border-mvp/40 bg-mvp/10 rounded px-1.5 py-0.5">
-                ⚠️ 3개월+ 미참여
+                ⚠️ {INACTIVE_DAYS}일+ 미참여
               </span>
             )}
           </div>

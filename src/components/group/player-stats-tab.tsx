@@ -73,7 +73,7 @@ export function PlayerStatsTab({
   const qualified = playerStats.filter((p) => p.gamesPlayed >= minGames);
   const hiddenCount = playerStats.length - qualified.length;
   const eligible = showAll ? playerStats : qualified;
-  // 최근 참가 보정: 한 달이 지나면 순위 점수를 조금씩 낮추고, 3개월 이상 미참여는 정렬과 무관하게 맨 아래
+  // 최근 참가 보정: 한 달이 지나면 순위 점수를 조금씩 낮추고, 휴면 기준일 이상 미참여는 정렬과 무관하게 맨 아래
   const activity = new Map(eligible.map((p) => [p.nickname, activityOf(p.lastPlayedAt, now)]));
   const rankScore = (p: PlayerStats) => p.leaderboardScore * (activity.get(p.nickname)?.factor ?? 1);
   const valueOf = (p: PlayerStats) => (sortBy === "totalScore" ? rankScore(p) : (p[sortBy] as number));
@@ -169,7 +169,7 @@ export function PlayerStatsTab({
                       {entry.nickname}
                       {act.inactive && (
                         <span className="text-[10px] font-semibold text-mvp border border-mvp/40 bg-mvp/10 rounded px-1.5 py-0.5">
-                          3개월+ 미참여
+                          {INACTIVE_DAYS}일+ 미참여
                         </span>
                       )}
                       {rising.has(entry.nickname) && (

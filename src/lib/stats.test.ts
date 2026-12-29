@@ -522,12 +522,12 @@ describe("최근 참가 보정", async () => {
   const { activityOf, formatLastPlayed, buildPlayerStats: bps } = await import("./stats");
   const DAY = 86400000;
   const now = Date.parse("2026-11-17T12:00:00Z");
-  it("한 달까지는 감점 없음, 이후 3개월 직전까지 최대 15% 감점, 3개월 이상은 미참여", () => {
+  it("한 달까지는 감점 없음, 이후 60일 직전까지 최대 15% 감점, 60일 이상은 미참여", () => {
     expect(activityOf(new Date(now - 10 * DAY).toISOString(), now)).toMatchObject({ factor: 1, inactive: false });
     expect(activityOf(new Date(now - 30 * DAY).toISOString(), now).factor).toBe(1);
-    expect(activityOf(new Date(now - 60 * DAY).toISOString(), now).factor).toBeCloseTo(0.925);
-    expect(activityOf(new Date(now - 89 * DAY).toISOString(), now).inactive).toBe(false);
-    expect(activityOf(new Date(now - 90 * DAY).toISOString(), now).inactive).toBe(true);
+    expect(activityOf(new Date(now - 45 * DAY).toISOString(), now).factor).toBeCloseTo(0.925);
+    expect(activityOf(new Date(now - 59 * DAY).toISOString(), now).inactive).toBe(false);
+    expect(activityOf(new Date(now - 60 * DAY).toISOString(), now).inactive).toBe(true);
     expect(activityOf("", now).inactive).toBe(true);
   });
   it("날짜 표시는 한국 날짜 기준", () => {

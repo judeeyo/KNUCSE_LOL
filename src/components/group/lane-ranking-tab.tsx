@@ -24,7 +24,7 @@ export function LaneRankingTab({ group }: { group: Group }) {
   // 기준 시각은 탭을 열 때 한 번만 잡는다 (렌더마다 바뀌지 않게)
   const [now] = useState(() => Date.now());
   const rankings = useMemo(() => {
-    // 최근 참가 보정: 한 달이 지나면 점수를 조금씩 낮추고, 3개월 이상 미참여는 각 라인 맨 아래로
+    // 최근 참가 보정: 한 달이 지나면 점수를 조금씩 낮추고, 휴면 기준일 이상 미참여는 각 라인 맨 아래로
     return buildLaneRankings(group).map(({ lane, entries }) => ({
       lane,
       entries: entries
@@ -77,7 +77,7 @@ export function LaneRankingTab({ group }: { group: Group }) {
                           </Link>
                           {e.act.inactive && (
                             <span className="shrink-0 text-[10px] font-semibold text-mvp border border-mvp/40 bg-mvp/10 rounded px-1 py-px">
-                              3개월+ 미참여
+                              {INACTIVE_DAYS}일+ 미참여
                             </span>
                           )}
                         </div>

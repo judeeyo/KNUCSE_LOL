@@ -8,8 +8,8 @@ function byCreatedAt<T extends { createdAt: string }>(a: T, b: T): number {
 
 // ─── 최근 참가 (순위 표시용) ───
 
-/** 이 기간(일)을 넘게 내전에 참가하지 않으면 순위 맨 아래로 보내고 "미참여" 표시 */
-export const INACTIVE_DAYS = 90;
+/** 이 기간(일) 이상 내전에 참가하지 않으면 순위 맨 아래로 보내고 "미참여" 표시 */
+export const INACTIVE_DAYS = 60;
 /** 이 기간(일)이 지나면 순위 점수를 조금씩 낮춘다 (INACTIVE_DAYS 직전에 최대 15% 감점) */
 const ACTIVITY_DECAY_START_DAYS = 30;
 const ACTIVITY_MAX_DECAY = 0.15;

@@ -248,7 +248,32 @@ function PairReview({ pair, onOpen }: { pair: Rivalry; onOpen: () => void }) {
 
 export function TopBattleReview({ pairs, onOpen }: { pairs: Rivalry[]; onOpen: () => void }) {
   const [pairKey, setPairKey] = useState<string | null>(null);
-  return <section className="space-y-2 px-3 sm:px-4">
+  const recent = pairs.flatMap(pair => pair.games).sort((a, b) =>
+    Date.parse(b.match.createdAt) - Date.parse(a.match.createdAt) || b.match.id.localeCompare(a.match.id)
+  ).slice(0, 4);
+  return <section className="space-y-3 px-3 sm:px-4">
+    {recent.length > 0 && (
+      <section className="space-y-2" aria-label="최근 탑 맞대결">
+        <h3 className="text-base font-bold text-ink">최근 탑 맞대결</h3>
+        <ul className="divide-y divide-hairline rounded-lg border border-hairline">
+          {recent.map(game => {
+            const [winner, opponent] = game.aWin ? [game.a, game.b] : [game.b, game.a];
+            return (
+              <li key={game.match.id}>
+                <Link href={`/group/main/match/${game.match.id}`} onClick={onOpen}
+                  className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 px-3 py-2 text-sm hover:bg-surface-2">
+                  <span className="text-xs text-ink-subtle">{gameLabel(game)}</span>
+                  <span className="min-w-0 flex-1 basis-48 text-ink-muted">
+                    <strong style={{ color: topPlayerColor(winner.nickname) }}>{winner.nickname}</strong> ({winner.champion}) 팀 승리
+                    <span className="text-ink-subtle"> · 상대 {opponent.nickname} ({opponent.champion})</span>
+                  </span>
+                </Link>
+              </li>
+            );
+          })}
+        </ul>
+      </section>
+    )}
     <h3 className="text-base font-bold text-ink">대진별 프리뷰</h3>
     {pairs.map(pair => {
       const expanded = pairKey === pair.key;

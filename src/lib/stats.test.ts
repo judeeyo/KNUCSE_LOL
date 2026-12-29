@@ -72,6 +72,37 @@ function duel(home: string, away: string, homeWin: boolean, extra: Partial<Playe
   ]);
 }
 
+describe("선수별 활약 점수", () => {
+  it("같은 라인에서 15분 우위를 반영하고 승리를 점수에 더하지 않는다", () => {
+    const phase = (gold: number, xp: number, cs: number) => ({ timestamp: 900000, gold, xp, cs });
+    const records = Array.from({ length: 5 }, () => match([
+      ps({ nickname: "A", team: "blue", win: false, lane: "mid", phaseStats: { "15": phase(6500, 7500, 120) } }),
+      ps({ nickname: "B", team: "red", win: true, lane: "mid", phaseStats: { "15": phase(5000, 6500, 100) } }),
+    ]));
+    const byName = new Map(buildPlayerStats(group(records)).map(p => [p.nickname, p]));
+    const a = byName.get("A")!, b = byName.get("B")!;
+    expect(a.leaderboardBreakdown).toMatchObject({ combat: 50, map: 50, laneGames: 5 });
+    expect(a.leaderboardScore).toBeGreaterThan(b.leaderboardScore);
+    expect(a.leaderboardScore + b.leaderboardScore).toBeCloseTo(100);
+  });
+
+  it("상대 타임라인이 없으면 라인전을 중립 처리하고 해당 경기 수를 표시한다", () => {
+    const records = [duel("A", "B", true, { lane: "top", phaseStats: { "15": { timestamp: 900000, gold: 8000, xp: 7000, cs: 130 } } })];
+    const a = buildPlayerStats(group(records)).find(p => p.nickname === "A")!;
+    expect(a.leaderboardBreakdown).toMatchObject({ lane: 50, laneGames: 0, scoredGames: 1 });
+  });
+
+  it("전투는 팀 내 비중 대신 역할별 분당 활약을 비교한다", () => {
+    const records = Array.from({ length: 5 }, () => match([
+      ps({ nickname: "A", team: "blue", win: true, lane: "mid", kills: 6, assists: 6, deaths: 3, damageDealt: 27000 }),
+      ps({ nickname: "B", team: "red", win: false, lane: "mid", kills: 3, assists: 3, deaths: 3, damageDealt: 12000 }),
+    ]));
+    const byName = new Map(buildPlayerStats(group(records)).map(p => [p.nickname, p]));
+    expect(byName.get("A")!.leaderboardBreakdown!.combat).toBeGreaterThan(50);
+    expect(byName.get("B")!.leaderboardBreakdown!.combat).toBeLessThan(50);
+  });
+});
+
 // ─── buildPlayerStats ───
 
 describe("buildPlayerStats", () => {

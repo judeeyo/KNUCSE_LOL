@@ -73,14 +73,16 @@ export function PlayerStatsTab({
   const qualified = playerStats.filter((p) => p.gamesPlayed >= minGames);
   const hiddenCount = playerStats.length - qualified.length;
   const eligible = showAll ? playerStats : qualified;
-  // 최근 참가 보정: 한 달이 지나면 순위 점수를 조금씩 낮추고, 3개월 이상 미참여는 정렬과 무관하게 맨 아래
+  // 미참여 상태는 순위에서만 구분하고 활약 점수는 그대로 표시한다.
   const activity = new Map(eligible.map((p) => [p.nickname, activityOf(p.lastPlayedAt, now)]));
-  const rankScore = (p: PlayerStats) => p.leaderboardScore * (activity.get(p.nickname)?.factor ?? 1);
-  const valueOf = (p: PlayerStats) => (sortBy === "totalScore" ? rankScore(p) : (p[sortBy] as number));
+  const valueOf = (p: PlayerStats) => sortBy === "totalScore" ? p.leaderboardScore : p[sortBy];
   const sorted = [...eligible].sort((a, b) => {
     const ia = activity.get(a.nickname)?.inactive ? 1 : 0;
     const ib = activity.get(b.nickname)?.inactive ? 1 : 0;
     if (ia !== ib) return ia - ib;
+    if (sortBy === "totalScore" && Boolean(a.leaderboardBreakdown) !== Boolean(b.leaderboardBreakdown)) {
+      return a.leaderboardBreakdown ? -1 : 1;
+    }
     const diff = valueOf(a) - valueOf(b);
     return sortAsc ? diff : -diff;
   });
@@ -113,11 +115,11 @@ export function PlayerStatsTab({
       </div>
       {sorted.some((e) => e.visionGames < e.gamesPlayed || e.damageGames < e.gamesPlayed) && (
         <div className="text-xs text-ink-tertiary">
-          ℹ️ 시야점수·골드당 딜은 상세 데이터가 수집된 경기만으로 계산합니다. 수기로 복원한 과거 경기는 이 값이 없어 <span className="text-ink-subtle">미수집</span>으로 표시되며, 점수에는 유불리 없이(중립) 반영됩니다.
+          시야점수·골드당 딜은 상세 기록이 있는 경기만 표시합니다. 활약 점수에서 미수집 항목은 50점으로 반영합니다.
         </div>
       )}
       <div className="text-xs text-ink-tertiary break-keep">
-        🕒 마지막 참가 후 한 달이 지나면 순위 점수를 조금씩 낮추고(최대 15%), {INACTIVE_DAYS}일 이상 참가하지 않은 선수는 맨 아래에 ⚠️로 표시합니다.
+        {INACTIVE_DAYS}일 이상 참가하지 않은 선수는 맨 아래에 표시합니다. 선수 이름을 누르면 활약 점수 항목을 확인할 수 있습니다.
       </div>
       <StatTable>
             <thead className={stickyHead}>
@@ -125,7 +127,7 @@ export function PlayerStatsTab({
                 <th className="text-center py-3 px-2 w-10">#</th>
                 <th className="text-left py-3 px-3">플레이어</th>
                 <SortTh {...thProps} label="경기" sortKey="gamesPlayed" />
-                <th className="text-center py-3 px-2 whitespace-nowrap" title={`마지막으로 내전에 참가한 날. 한 달이 지나면 점수를 조금씩 낮추고, ${INACTIVE_DAYS}일 이상이면 맨 아래로 내립니다`}>
+                <th className="text-center py-3 px-2 whitespace-nowrap" title={`마지막으로 내전에 참가한 날. ${INACTIVE_DAYS}일 이상이면 맨 아래로 내립니다`}>
                   마지막 참가
                 </th>
                 <SortTh {...thProps} label="승률" sortKey="winRate" />
@@ -139,7 +141,7 @@ export function PlayerStatsTab({
                   {...thProps}
                   label="활약 점수"
                   sortKey="totalScore"
-                  title="포지션별 경기 활약 점수 (0~100). 전체 평균 60% + 최근 5경기 평균 40%. 양쪽 라인의 10·15분 자료가 있으면 골드·경험치 차이를 반영합니다. 적은 표본은 50점에 가깝게 보정하며, 마지막 참가 후 한 달이 지나면 최대 15% 감점합니다."
+                  title="라인전 25%, 전투 50%, 시야·오브젝트 25%. 전체 평균 80%와 최근 10경기 평균 20%를 합산하며, 소표본은 50점에 가깝게 보정합니다."
                 />
               </tr>
             </thead>
@@ -226,13 +228,9 @@ export function PlayerStatsTab({
                     </div>
                   </td>
                   <td className="text-center py-3 px-2">
-                    <span
-                      className="font-bold text-primary"
-                      title={act.factor < 1 ? `원점수 ${entry.leaderboardScore.toFixed(1)} × ${act.factor.toFixed(2)} (마지막 참가 ${Math.floor(act.daysSince)}일 전)` : undefined}
-                    >
-                      {rankScore(entry).toFixed(1)}
+                    <span className="font-bold text-primary">
+                      {entry.leaderboardBreakdown ? entry.leaderboardScore.toFixed(1) : "-"}
                     </span>
-                    {act.factor < 1 && !act.inactive && <div className="text-[10px] text-ink-tertiary">휴식 감점</div>}
                   </td>
                 </tr>
                 );
@@ -343,6 +341,7 @@ function AwardsCarousel({ awards }: { awards: Award[] }) {
 
 export function PlayerDetail({ player }: { player: PlayerStats }) {
   const [showAllChamps, setShowAllChamps] = useState(false);
+  const performance = player.leaderboardBreakdown;
 
   return (
     <div className="space-y-4">
@@ -353,6 +352,23 @@ export function PlayerDetail({ player }: { player: PlayerStats }) {
         <MiniStat label="KDA" value={player.avgKda.toFixed(2)} color={player.avgKda >= 3 ? "text-win" : undefined} />
         <MiniStat label="MVP" value={`${player.mvpCount}`} color="text-gold" />
       </div>
+
+      {performance && (
+        <section aria-label="활약 점수 구성" className="space-y-2 border-t border-hairline pt-3">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <MiniStat label="활약 점수" value={performance.score.toFixed(1)} color="text-primary" />
+            <MiniStat label="라인전 25%" value={performance.lane.toFixed(1)} />
+            <MiniStat label="전투 50%" value={performance.combat.toFixed(1)} />
+            <MiniStat label="시야·오브젝트 25%" value={performance.map.toFixed(1)} />
+          </div>
+          <p className="text-xs text-ink-tertiary">
+            라인전은 같은 포지션 상대의 10·15분 골드·경험치·CS와 비교합니다. 전투는 분당 딜·킬 관여·데스, 시야·오브젝트는 포지션별 시야와 포탑·오브젝트 피해를 반영합니다.
+          </p>
+          <p className="text-xs text-ink-tertiary">
+            점수 산정 {performance.scoredGames}경기 · 라인전 기록 {performance.laneGames}경기 · 15분 이후 킬 관여 기록 {performance.lateGames}경기
+          </p>
+        </section>
+      )}
 
       {/* Avg Stats */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
